@@ -3,11 +3,34 @@
 // found in the LICENSE file.
 
 import Foundation
-import RMDoc
+@testable import RMDoc
 import Testing
 
 @Suite("The streaming writer")
 struct WriterTests {
+    @Test("ZIP32 capacity includes the full directory and the end record")
+    func archiveCapacity() throws {
+        let body = UInt64(UInt32.max) - 122
+        try RMDocWriter.checkSize(body: body, directory: 100)
+        #expect(throws: RMDocError.archiveTooLarge) { try RMDocWriter.checkSize(body: body, directory: 101) }
+        #expect(throws: RMDocError.archiveTooLarge) { try RMDocWriter.checkSize(body: .max, directory: 100) }
+    }
+
+    @Test("A missing source leaves the writer ready to retry the same entry")
+    func missingSourceCanRetry() throws {
+        let out = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: out) }
+        let writer = try RMDocWriter(to: out)
+        let file = try sampleArchive().files[0]
+        #expect(throws: (any Error).self) {
+            try writer.add(name: file.name, contentsOf: out.appendingPathExtension("missing"))
+        }
+        #expect(try Data(contentsOf: out).isEmpty)
+        try writer.add(name: file.name, data: file.data)
+        try writer.finish()
+        #expect(try Data(contentsOf: out) == RMDocArchive(files: [file]).packed())
+    }
+
     @Test("The streaming writer and packed() spell the same bytes")
     func writerMatchesPacked() throws {
         let archive = try sampleArchive()
