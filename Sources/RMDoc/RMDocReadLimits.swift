@@ -164,7 +164,7 @@ public struct RMDocReadLimits: Sendable, Equatable {
     /// Every entry of one read weighed in order, and the first that does
     /// not fit named. The sizes are 32-bit and there are at most 65 535 of
     /// them, so the running total cannot overflow.
-    func check(_ entries: [RMDocEntry]) throws {
+    func check(_ entries: some Sequence<RMDocEntry>) throws {
         let ratio = max(maximumCompressionRatio, 1)
         var total = 0
         var compressedTotal = 0

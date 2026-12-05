@@ -18,7 +18,7 @@ struct NameTests {
 
     @Test(
         "Names that could leave the unpack directory are refused",
-        arguments: ["../evil", "/etc/x", "a/b/c.rm", "", "a//b", ".hidden", "..", "a/../b", "a\\b"]
+        arguments: ["../evil", "/etc/x", "a/b/c.rm", "C:/notes", "d:notes", "", "a//b", ".hidden", "..", "a/../b", "a\\b"]
     )
     func hostileNamesAreRefused(name: String) {
         #expect(throws: RMDocError.invalidName(name)) {
@@ -43,7 +43,7 @@ struct NameTests {
 
     @Test(
         "A name that escapes the unpack directory is refused whatever the layout",
-        arguments: ["../evil", "/etc/x", "", "a//b", "a/../b", "a\\b", "a/\u{7F}b"]
+        arguments: ["../evil", "/etc/x", "C:/notes", "d:notes", "", "a//b", "a/../b", "a\\b", "a/\u{7F}b"]
     )
     func hostilePackageNamesAreRefused(name: String) throws {
         let out = FileManager.default.temporaryDirectory

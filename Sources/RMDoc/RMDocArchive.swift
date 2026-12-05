@@ -41,8 +41,10 @@ public struct RMDocArchive: Sendable, Equatable {
     /// Import under the caller's limits, weighed over every entry before
     /// the first is inflated.
     public init(unpacking data: Data, limits: RMDocReadLimits) throws {
-        let entries = try ZipReader.unpack(data, limits: limits)
-        try self.init(files: entries.map { try RMDocFile(name: $0.name, data: $0.data) })
+        var files: [RMDocFile] = []
+        try Self.forEachFile(unpacking: data, limits: limits) { files.append($0) }
+        // The directory walk has already checked uniqueness and refused an empty archive.
+        self.files = files
     }
 
     /// Import from a file rather than from bytes already in memory. The
@@ -183,22 +185,12 @@ public struct RMDocArchive: Sendable, Equatable {
         where include: (RMDocEntry) throws -> Bool,
         _ body: (RMDocFile) throws -> Void
     ) throws {
-        try ZipReader.forEachEntry(in: data, limits: limits, where: include) { entry in
-            try body(RMDocFile(name: entry.name, data: entry.data))
-        }
+        try ZipReader.forEachEntry(in: data, limits: limits, where: include, body)
     }
 
     /// The container as bytes, ready to be written as `<name>.rmdoc`.
     public func packed() throws -> Data {
-        guard files.count <= 0xFFFF else { throw RMDocError.archiveTooLarge }
-        // A conservative ceiling: payloads, both headers per file, the end
-        // record. The store method has 32-bit offsets and no zip64 follows
-        // it here — see `RMDocError.archiveTooLarge`.
-        let total = files.reduce(22) { sum, file in
-            sum + file.data.count + 2 * (46 + file.name.utf8.count)
-        }
-        guard total <= 0xFFFF_FFFF else { throw RMDocError.archiveTooLarge }
-        return ZipWriter.pack(files.map { ZipEntry(name: $0.name, data: $0.data) })
+        try ZipWriter.pack(files)
     }
 
     /// The documents inside, in order of first appearance. One archive is

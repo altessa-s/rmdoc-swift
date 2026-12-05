@@ -9,8 +9,8 @@ import Testing
 @Suite("Path syntax is independent of grapheme boundaries")
 struct NameScalarTests {
     @Test(
-        "Combining marks cannot hide a device path component or leading dot",
-        arguments: [".\u{301}hidden", "doc/.\u{301}hidden", "a/\u{301}b/c", "a/\u{301}../b"]
+        "Device names retain prohibited scalars and path syntax during validation",
+        arguments: ["\u{FEFF}doc.content", ".\u{301}hidden", "doc/.\u{301}hidden", "a/\u{301}b/c", "a/\u{301}../b"]
     )
     func deviceNamesAreRefused(name: String) throws {
         #expect(throws: RMDocError.invalidName(name)) {

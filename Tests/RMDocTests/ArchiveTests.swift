@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 import Foundation
-import RMDoc
+@testable import RMDoc
 import Testing
 
 @Suite("The archive: round trip, determinism, and what it is made of")
@@ -73,6 +73,19 @@ struct ArchiveTests {
         #expect(throws: RMDocError.emptyArchive) {
             _ = try RMDocArchive(files: [])
         }
+    }
+
+    @Test("Stored archives can fill ZIP32 exactly before the first oversized byte is refused")
+    func packedSizeAtLimit() throws {
+        // Shared payloads exercise the capacity calculation without building a 4 GiB archive.
+        let block = Data(repeating: 0, count: 1 << 20)
+        var files = try (0..<4095).map { try RMDocFile(name: String($0), data: block) }
+        let used = files.reduce(22) { $0 + 76 + 2 * $1.name.utf8.count + $1.data.count }
+        let remaining = Int(UInt32.max) - used - 76 - 2 * "last".utf8.count
+        files.append(try RMDocFile(name: "last", data: Data(count: remaining)))
+        #expect(try ZipWriter.packedSize(files) == Int(UInt32.max))
+        files[files.count - 1] = try RMDocFile(name: "last", data: Data(count: remaining + 1))
+        #expect(throws: RMDocError.archiveTooLarge) { try ZipWriter.packedSize(files) }
     }
 
     @Test("More entries than the end record can count is refused")

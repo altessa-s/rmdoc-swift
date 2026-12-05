@@ -8,10 +8,9 @@ import Foundation
 /// `<uuid>.<ext>` at the root, or `<uuid>/<file>` one folder down for
 /// the pages.
 ///
-/// The name is validated on construction, and unpacking builds its files
-/// through this initialiser — so a hostile name inside a downloaded
-/// archive (`../`, an absolute path, a third level) is refused before
-/// anything could be written anywhere.
+/// The public initialiser and the archive reader both validate the name,
+/// so files constructed by callers and files read from archives follow
+/// the same device layout.
 public struct RMDocFile: Sendable, Equatable {
     public let name: String
     public let data: Data
@@ -24,6 +23,12 @@ public struct RMDocFile: Sendable, Equatable {
         }
         self.name = name
         self.data = data
+    }
+
+    /// The directory validated the name and the reader verified the payload against this entry.
+    init(entry: RMDocEntry, verifiedData: Data) {
+        self.name = entry.name
+        self.data = verifiedData
     }
 
     /// The document this file belongs to: the folder for a page file, the

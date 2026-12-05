@@ -35,6 +35,11 @@ enum ZipWriter {
         let offset: UInt32
     }
 
+    // ZIP readers use a legacy encoding unless bit 11 identifies a UTF-8 name.
+    private static func nameFlags(_ name: Data) -> UInt16 {
+        name.contains { $0 >= 0x80 } ? 0x0800 : 0
+    }
+
     /// The header before an entry's payload. The writer hands zeros for the
     /// checksum and the sizes of a streamed file — they are known only once
     /// the payload has gone past, and `patch(crc:size:)` writes them back.
@@ -48,7 +53,7 @@ enum ZipWriter {
         var out = Data()
         out.appendLE(UInt32(0x0403_4B50))               // local file header
         out.appendLE(UInt16(method == 0 ? 10 : 20))     // version needed
-        out.appendLE(UInt16(0))                         // flags
+        out.appendLE(nameFlags(name))                   // flags
         out.appendLE(method)
         out.appendLE(dosTime)
         out.appendLE(dosDate)
@@ -81,7 +86,7 @@ enum ZipWriter {
             out.appendLE(UInt32(0x0201_4B50))           // central directory
             out.appendLE(UInt16(20))                    // made by: MS-DOS, 2.0
             out.appendLE(UInt16(record.method == 0 ? 10 : 20))  // version needed
-            out.appendLE(UInt16(0))                     // flags
+            out.appendLE(nameFlags(record.name))         // flags
             out.appendLE(record.method)
             out.appendLE(dosTime)
             out.appendLE(dosDate)
@@ -109,14 +114,19 @@ enum ZipWriter {
         return out
     }
 
-    static func pack(_ entries: [ZipEntry]) -> Data {
-        var body = Data()
-        // Exactly what the archive will weigh: a local header (30 bytes and
-        // the name), the payload, a directory entry (46 and the name again),
-        // and the 22-byte end record. Sized once rather than grown into.
-        body.reserveCapacity(entries.reduce(22) { total, entry in
-            total + 76 + 2 * entry.name.utf8.count + entry.data.count
-        })
+    static func packedSize(_ files: [RMDocFile]) throws -> Int {
+        guard files.count <= 0xFFFF else { throw RMDocError.archiveTooLarge }
+        // Local header, directory record, name in both headers, and one end record.
+        // The store method has 32-bit offsets and no zip64 follows it here.
+        let total = files.reduce(22) { sum, file in
+            sum + 30 + 46 + 2 * file.name.utf8.count + file.data.count
+        }
+        guard total <= 0xFFFF_FFFF else { throw RMDocError.archiveTooLarge }
+        return total
+    }
+
+    static func pack(_ entries: [RMDocFile]) throws -> Data {
+        var body = Data(capacity: try packedSize(entries))
         var records: [Record] = []
         records.reserveCapacity(entries.count)
         for entry in entries {

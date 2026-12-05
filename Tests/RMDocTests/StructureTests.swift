@@ -6,7 +6,7 @@ import Foundation
 @testable import RMDoc
 import Testing
 
-private let content = Data("{\"formatVersion\":2}".utf8)
+private var content: Data { Data("{\"formatVersion\":2}".utf8) }
 private let contentName = "\(documentID).content"
 private let pdfName = "\(documentID).pdf"
 

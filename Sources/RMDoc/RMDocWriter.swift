@@ -69,17 +69,22 @@ public final class RMDocWriter {
     private let layout: Layout
     private var records: [ZipWriter.Record] = []
     private var names: Set<String> = []
+    private var directorySize: UInt64 = 0
     private var offset: UInt64 = 0
     private var finished = false
 
     /// Opens — and truncates — the file the archive will stream into.
     public init(to url: URL, compression: Compression = .store, layout: Layout = .device) throws {
-        // Creating it first is what truncates a file already there. The
-        // result is deliberately dropped rather than checked: whatever made
-        // it fail is what the next line throws, and that error says which
-        // path and why where a bare `false` would not.
-        _ = FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil)
+        guard url.isFileURL else { throw CocoaError(.fileWriteUnsupportedScheme, userInfo: [NSURLErrorKey: url]) }
+
+        let created = FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil)
         handle = try FileHandle(forWritingTo: url)
+
+        // Replacing a file can fail in a read-only directory even when the file itself is writable.
+        if !created {
+            try handle.truncate(atOffset: 0)
+        }
+
         self.compression = compression
         self.layout = layout
     }
@@ -93,7 +98,7 @@ public final class RMDocWriter {
     /// wants its `mimetype` stored whatever the rest of the container
     /// does.
     public func add(name: String, data: Data, compression perEntry: Compression? = nil) throws {
-        try claim(name)
+        try validate(name)
         guard data.count <= 0xFFFF_FFFF else {
             throw RMDocError.fileTooLarge(name: name)
         }
@@ -111,16 +116,18 @@ public final class RMDocWriter {
                 method = 8
             }
         }
-        let headerOffset = try fits(offset)
-        try append(ZipWriter.localHeader(
-            name: nameData, crc: crc,
-            compressedSize: UInt32(payload.count), uncompressedSize: size, method: method
-        ))
-        try append(payload)
-        records.append(.init(
-            name: nameData, crc: crc, size: size,
-            compressedSize: UInt32(payload.count), method: method, offset: headerOffset
-        ))
+        try writeEntry(name: name, payloadSize: UInt64(payload.count)) {
+            let headerOffset = UInt32(offset)
+            try append(ZipWriter.localHeader(
+                name: nameData, crc: crc,
+                compressedSize: UInt32(payload.count), uncompressedSize: size, method: method
+            ))
+            try append(payload)
+            return .init(
+                name: nameData, crc: crc, size: size,
+                compressedSize: UInt32(payload.count), method: method, offset: headerOffset
+            )
+        }
     }
 
     /// An entry streamed out of a file, a chunk at a time. Streams stay
@@ -128,42 +135,46 @@ public final class RMDocWriter {
     /// for a store header, and a compressed length is unknowable before
     /// the payload has gone past.
     public func add(name: String, contentsOf source: URL) throws {
-        try claim(name)
-        let nameData = Data(name.utf8)
-        let headerOffset = try fits(offset)
-        // Zeros where the checksum and the length go: they are known only
-        // once the payload has streamed past, and are patched in below.
-        try append(ZipWriter.localHeader(name: nameData, crc: 0, size: 0))
+        try validate(name)
+        guard source.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: source]) }
 
+        let nameData = Data(name.utf8)
         let reader = try FileHandle(forReadingFrom: source)
         defer { try? reader.close() }
-        var crc = CRC32.start
-        var size: UInt64 = 0
-        while let chunk = try reader.read(upToCount: 1 << 20), !chunk.isEmpty {
-            crc = CRC32.adding(chunk, to: crc)
-            size += UInt64(chunk.count)
-            guard size <= 0xFFFF_FFFF else {
-                throw RMDocError.fileTooLarge(name: name)
-            }
-            try append(chunk)
-        }
+        try writeEntry(name: name, payloadSize: 0) {
+            let headerOffset = UInt32(offset)
+            // Zeros where the checksum and the length go: they are known only
+            // once the payload has streamed past, and are patched in below.
+            try append(ZipWriter.localHeader(name: nameData, crc: 0, size: 0))
 
-        let checksum = CRC32.finished(crc)
-        try handle.seek(toOffset: UInt64(headerOffset) + UInt64(ZipWriter.patchOffset))
-        try handle.write(contentsOf: ZipWriter.patch(crc: checksum, size: UInt32(size)))
-        try handle.seek(toOffset: offset)
-        records.append(.init(
-            name: nameData, crc: checksum, size: UInt32(size),
-            compressedSize: UInt32(size), method: 0, offset: headerOffset
-        ))
+            var crc = CRC32.start
+            var size: UInt64 = 0
+            while let chunk = try reader.read(upToCount: 1 << 20), !chunk.isEmpty {
+                crc = CRC32.adding(chunk, to: crc)
+                size += UInt64(chunk.count)
+                guard size <= 0xFFFF_FFFF else {
+                    throw RMDocError.fileTooLarge(name: name)
+                }
+                try Self.checkSize(body: offset + UInt64(chunk.count), directory: directorySize + 46 + UInt64(nameData.count))
+                try append(chunk)
+            }
+
+            let checksum = CRC32.finished(crc)
+            try handle.seek(toOffset: UInt64(headerOffset) + UInt64(ZipWriter.patchOffset))
+            try handle.write(contentsOf: ZipWriter.patch(crc: checksum, size: UInt32(size)))
+            try handle.seek(toOffset: offset)
+            return .init(
+                name: nameData, crc: checksum, size: UInt32(size),
+                compressedSize: UInt32(size), method: 0, offset: headerOffset
+            )
+        }
     }
 
     /// The central directory and the end record, and the file is closed.
     public func finish() throws {
         guard !finished else { throw RMDocError.archiveFinished }
         guard !records.isEmpty else { throw RMDocError.emptyArchive }
-        guard records.count <= 0xFFFF else { throw RMDocError.archiveTooLarge }
-        let directoryOffset = try fits(offset)
+        let directoryOffset = UInt32(offset)
         // Set before the writes, not after. The guards above are refusals a
         // caller can still act on; past this point a throw leaves a file no
         // second `finish()` could rescue, and the precondition must catch
@@ -176,13 +187,13 @@ public final class RMDocWriter {
     /// One name, once, and only the layout's kind — the same refusals an
     /// `RMDocFile` makes, so an entry cannot dodge them by arriving as a
     /// file.
-    private func claim(_ name: String) throws {
+    private func validate(_ name: String) throws {
         guard !finished else { throw RMDocError.archiveFinished }
         switch layout {
         case .device: try NameRule.device(name)
         case .package: try NameRule.package(name)
         }
-        guard names.insert(name).inserted else {
+        guard !names.contains(name) else {
             throw RMDocError.duplicateName(name)
         }
     }
@@ -192,8 +203,25 @@ public final class RMDocWriter {
         offset += UInt64(data.count)
     }
 
-    private func fits(_ value: UInt64) throws -> UInt32 {
-        guard value <= 0xFFFF_FFFF else { throw RMDocError.archiveTooLarge }
-        return UInt32(value)
+    static func checkSize(body: UInt64, directory: UInt64) throws {
+        guard body <= UInt32.max, directory <= UInt32.max, body + directory + 22 <= UInt32.max else {
+            throw RMDocError.archiveTooLarge
+        }
+    }
+
+    private func writeEntry(name: String, payloadSize: UInt64, _ write: () throws -> ZipWriter.Record) throws {
+        let nameSize = UInt64(name.utf8.count)
+        guard records.count < Int(UInt16.max) else { throw RMDocError.archiveTooLarge }
+        try Self.checkSize(body: offset + 30 + nameSize + payloadSize, directory: directorySize + 46 + nameSize)
+        do {
+            let record = try write()
+            records.append(record)
+            directorySize += 46 + nameSize
+            names.insert(name)
+        } catch {
+            finished = true
+            try? handle.close()
+            throw error
+        }
     }
 }

@@ -67,7 +67,8 @@ extension ZipReader {
             throw RMDocReadError.nameTooLong(length: nameLength, limit: maximumNameLength)
         }
         let nameBytes = try bytes.slice(cursor + 46, nameLength)
-        guard let name = String(data: nameBytes, encoding: .utf8) else {
+        // ZIP names are literal UTF-8. A leading BOM is part of the name and must reach validation.
+        guard let name = String(validating: nameBytes, as: UTF8.self) else {
             throw RMDocError.malformedArchive("entry name is not UTF-8")
         }
         // The zip-slip guard, here rather than only on `RMDocFile`: a
@@ -123,7 +124,7 @@ extension ZipReader {
         guard payloadEnd <= directoryOffset else {
             throw RMDocError.malformedArchive("entry data runs into the central directory: \(name)")
         }
-        guard try bytes.slice(localOffset + 30, localNameLength) == nameBytes else {
+        guard localNameLength == nameLength, try bytes.slice(localOffset + 30, localNameLength) == nameBytes else {
             throw RMDocError.malformedArchive("local header names another file: \(name)")
         }
         // The descriptor flag too: a directory that promises a descriptor

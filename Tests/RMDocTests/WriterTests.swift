@@ -3,11 +3,96 @@
 // found in the LICENSE file.
 
 import Foundation
-import RMDoc
+@testable import RMDoc
 import Testing
 
 @Suite("The streaming writer")
 struct WriterTests {
+    @Test("The writer refuses non-file sources and destinations before using their paths")
+    func nonFileURLs() throws {
+        let output = temporaryArchive("url-scheme")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let original = Data("previous document".utf8)
+        try original.write(to: output)
+        var components = try #require(URLComponents(url: output, resolvingAgainstBaseURL: false))
+        components.scheme = "https"
+        components.host = "example.invalid"
+        let remote = try #require(components.url)
+
+        #expect(throws: (any Error).self) { _ = try RMDocWriter(to: remote) }
+        #expect(try Data(contentsOf: output) == original)
+
+        let archive = temporaryArchive("file-source")
+        defer { try? FileManager.default.removeItem(at: archive) }
+        let writer = try RMDocWriter(to: archive)
+        #expect(throws: (any Error).self) { try writer.add(name: "notes", contentsOf: remote) }
+        try writer.add(name: "notes", contentsOf: output)
+        try writer.finish()
+        #expect(try RMDocArchive(unpacking: archive).files.first?.data == original)
+    }
+
+    #if !os(Windows)
+    @Test("A writable existing file in a read-only directory is truncated on open")
+    func truncateExistingFile() throws {
+        let manager = FileManager.default
+        let directory = temporaryArchive("read-only-parent")
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer {
+            try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try? manager.removeItem(at: directory)
+        }
+        let output = directory.appending(path: "out.rmdoc")
+        try Data(repeating: 1, count: 1024).write(to: output)
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+
+        let writer = try RMDocWriter(to: output)
+        #expect(try output.resourceValues(forKeys: [.fileSizeKey]).fileSize == 0)
+        try writer.add(name: "doc", data: Data())
+        try writer.finish()
+        #expect(try RMDocArchive(unpacking: output).files.map(\.name) == ["doc"])
+    }
+    #endif
+
+    @Test("Both ZIP headers advertise the encoding of non-ASCII names")
+    func unicodeNameFlags() throws {
+        let file = try RMDocFile(name: "café.rm", data: Data())
+        let packed = try RMDocArchive(files: [file]).packed()
+        let output = temporaryArchive("unicode-flags")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let writer = try RMDocWriter(to: output)
+        try writer.add(name: file.name, data: file.data)
+        try writer.finish()
+        #expect(try Data(contentsOf: output) == packed)
+
+        let fields = ZipReader.Bytes(data: packed)
+        let central = try fields.u32(packed.count - 6)
+        #expect(try fields.u16(6) == 0x0800)
+        #expect(try fields.u16(central + 8) == 0x0800)
+    }
+
+    @Test("ZIP32 capacity includes the full directory and the end record")
+    func archiveCapacity() throws {
+        let body = UInt64(UInt32.max) - 122
+        try RMDocWriter.checkSize(body: body, directory: 100)
+        #expect(throws: RMDocError.archiveTooLarge) { try RMDocWriter.checkSize(body: body, directory: 101) }
+        #expect(throws: RMDocError.archiveTooLarge) { try RMDocWriter.checkSize(body: .max, directory: 100) }
+    }
+
+    @Test("A missing source leaves the writer ready to retry the same entry")
+    func missingSourceCanRetry() throws {
+        let out = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: out) }
+        let writer = try RMDocWriter(to: out)
+        let file = try sampleArchive().files[0]
+        #expect(throws: (any Error).self) {
+            try writer.add(name: file.name, contentsOf: out.appendingPathExtension("missing"))
+        }
+        #expect(try out.resourceValues(forKeys: [.fileSizeKey]).fileSize == 0)
+        try writer.add(name: file.name, data: file.data)
+        try writer.finish()
+        #expect(try Data(contentsOf: out) == RMDocArchive(files: [file]).packed())
+    }
+
     @Test("The streaming writer and packed() spell the same bytes")
     func writerMatchesPacked() throws {
         let archive = try sampleArchive()
