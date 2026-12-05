@@ -19,6 +19,13 @@ import Foundation
 /// alone, once the caller's limits have weighed all of them together — so a
 /// refusal never comes after half a pass, and an entry passed over is never
 /// touched.
+///
+/// The container is a subset of zip: one directory level, no zip64, no
+/// encryption; entries stored or deflated, read and written either way.
+/// Data descriptors are never written, and are read only when they agree
+/// with the central directory. Official exports are inconsistent about which
+/// they use — the current desktop app deflates — so a reader that refused
+/// deflate could not open what this package itself writes.
 enum ZipReader {
     /// An entry, and where its payload sits in the file.
     struct Located {
@@ -26,17 +33,7 @@ enum ZipReader {
         let payload: Range<Int>
     }
 
-    /// Every entry, inflated and verified, held at once.
-    static func unpack(_ data: Data, limits: RMDocReadLimits = .default) throws -> [ZipEntry] {
-        var entries: [ZipEntry] = []
-        try forEachEntry(in: data, limits: limits) { entries.append($0) }
-        return entries
-    }
-
-    /// The same read, handing each entry over as it is verified instead of
-    /// gathering them. What it buys is the payloads: a caller that writes
-    /// each file out as it arrives never holds more than one of them, where
-    /// `unpack` holds every one at once.
+    /// Delivers one verified entry at a time so a streaming caller can release each payload.
     ///
     /// `include` sees every entry, in directory order, before anything is
     /// inflated; `didInflate` is told each time a deflated payload is about
@@ -49,13 +46,13 @@ enum ZipReader {
         where include: (RMDocEntry) throws -> Bool = { _ in true },
         didInflate: ((RMDocEntry) -> Void)? = nil,
         inflatingFrom: ((UnsafeRawBufferPointer) -> Void)? = nil,
-        _ body: (ZipEntry) throws -> Void
+        _ body: (RMDocFile) throws -> Void
     ) throws {
         let chosen = try directory(of: data, limits: limits).filter { try include($0.entry) }
-        try limits.check(chosen.map(\.entry))
+        try limits.check(chosen.lazy.map(\.entry))
         for located in chosen {
             let bytes = try contents(of: located, in: data, didInflate: didInflate, inflatingFrom: inflatingFrom)
-            try body(ZipEntry(name: located.entry.name, data: bytes))
+            try body(RMDocFile(entry: located.entry, verifiedData: bytes))
         }
     }
 
@@ -145,7 +142,7 @@ enum ZipReader {
         }
 
         var records: [Record] = []
-        records.reserveCapacity(entryCount)
+        records.reserveCapacity(min(entryCount, directorySize / 46))
         var names: Set<String> = []
         var cursor = directoryOffset
         for _ in 0 ..< entryCount {
@@ -226,7 +223,7 @@ enum ZipReader {
                 throw RMDocError.malformedArchive("a field runs past the file")
             }
             let base = data.startIndex + offset
-            return data.subdata(in: base ..< base + length)
+            return data[base ..< base + length]
         }
     }
 }

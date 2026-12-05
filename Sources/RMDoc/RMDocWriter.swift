@@ -75,12 +75,16 @@ public final class RMDocWriter {
 
     /// Opens — and truncates — the file the archive will stream into.
     public init(to url: URL, compression: Compression = .store, layout: Layout = .device) throws {
-        // Creating it first is what truncates a file already there. The
-        // result is deliberately dropped rather than checked: whatever made
-        // it fail is what the next line throws, and that error says which
-        // path and why where a bare `false` would not.
-        _ = FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil)
+        guard url.isFileURL else { throw CocoaError(.fileWriteUnsupportedScheme, userInfo: [NSURLErrorKey: url]) }
+
+        let created = FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil)
         handle = try FileHandle(forWritingTo: url)
+
+        // Replacing a file can fail in a read-only directory even when the file itself is writable.
+        if !created {
+            try handle.truncate(atOffset: 0)
+        }
+
         self.compression = compression
         self.layout = layout
     }
@@ -132,6 +136,8 @@ public final class RMDocWriter {
     /// the payload has gone past.
     public func add(name: String, contentsOf source: URL) throws {
         try validate(name)
+        guard source.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: source]) }
+
         let nameData = Data(name.utf8)
         let reader = try FileHandle(forReadingFrom: source)
         defer { try? reader.close() }

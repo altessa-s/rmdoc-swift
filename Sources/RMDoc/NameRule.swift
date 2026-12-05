@@ -64,10 +64,18 @@ enum NameRule {
     private static func validate(
         _ name: String, _ layout: ([String.UnicodeScalarView.SubSequence]) -> Bool
     ) throws {
+        let utf8 = name.utf8
+        guard utf8.count <= maximumLength else { throw RMDocError.invalidName(name) }
+
+        // A drive prefix can resolve outside the destination even without a slash.
+        if utf8.dropFirst().first == 0x3A, let drive = utf8.first,
+           (65 ... 90).contains(drive) || (97 ... 122).contains(drive) {
+            throw RMDocError.invalidName(name)
+        }
+
         let scalars = name.unicodeScalars
         let components = scalars.split(separator: "/", omittingEmptySubsequences: false)
-        guard name.utf8.count <= maximumLength,
-              components.allSatisfy({ !$0.isEmpty }),
+        guard components.allSatisfy({ !$0.isEmpty }),
               !scalars.contains("\\"),
               scalars.allSatisfy(isSafe),
               layout(components)
