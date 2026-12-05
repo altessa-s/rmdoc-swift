@@ -80,8 +80,8 @@ stored entries come out byte-identical to `packed()`'s.
 **The reader trusts nothing.** Lengths and offsets come off the wire; every
 read is bounds-checked, every payload is verified against its checksum, and
 every name passes the same validation as a file built by hand — `../`,
-absolute paths, a third directory level, a backslash, a dot-prefixed
-component, a control character and a format character are refused before
+absolute paths, a drive-qualified name (`C:`), a third directory level, a
+backslash, a dot-prefixed component, a control character and a format character are refused before
 anything could be written anywhere — the last of those because `\u{202E}`
 renders `invoice<RLO>gpj.exe` as something a person reads as a picture and a
 filesystem opens as an executable. A name longer than the sixteen-bit field
@@ -178,7 +178,7 @@ reads from a copy.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/altessa-s/rmdoc-swift.git", from: "1.0.0"),
+    .package(url: "https://github.com/altessa-s/rmdoc-swift.git", from: "1.0.2"),
     // or, beside a checkout: .package(path: "../rmdoc-swift")
 ],
 targets: [
