@@ -67,7 +67,7 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
-      - uses: compnerd/gha-setup-swift@main
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257 # main 2026-10-28, v0.5.1 + Windows UCRT and clang resource-dir fixes
         with:
           branch: swift-6.3.3-release
           tag: 6.3.3-RELEASE
