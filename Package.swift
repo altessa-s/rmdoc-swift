@@ -18,7 +18,7 @@ let package = Package(
     name: "RMDoc",
     platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
-        .library(name: "RMDoc", targets: ["RMDoc"]),
+        .library(name: "RMDoc", targets: ["RMDoc"])
     ],
     targets: [
         .target(

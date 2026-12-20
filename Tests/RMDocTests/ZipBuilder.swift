@@ -3,32 +3,49 @@
 // found in the LICENSE file.
 
 import Foundation
+
 @testable import RMDoc
 
 /// A zip spelled field by field, for the archives the writer will not make:
 /// every claim the reader checks can be set to a lie here, one at a time,
 /// with everything else left honest.
 struct ZipBuilder {
+    /// One entry of a hand-built archive, with every claim settable independently.
     struct Entry {
+        /// The entry name in the central directory.
         var name: String
         /// The bytes as they stand in the file: stored, or already deflated.
         var payload: Data
+        /// The compression method in the central directory.
         var method: UInt16
+        /// The checksum in the central directory.
         var crc: UInt32
+        /// The compressed size in the central directory.
         var compressedSize: UInt32
+        /// The uncompressed size in the central directory.
         var uncompressedSize: UInt32
+        /// The general-purpose flags in the central directory.
         var flags: UInt16 = 0
+        /// The disk number the directory says the entry starts on.
         var startDisk: UInt16 = 0
+        /// Extra-field bytes in the central directory record.
         var centralExtra = Data()
+        /// The comment in the central directory record.
         var centralComment = Data()
+        /// Extra-field bytes in the local header.
         var localExtra = Data()
         /// What the local header says, where it should differ from the
         /// directory.
         var localName: String?
+        /// The method in the local header, when it should differ.
         var localMethod: UInt16?
+        /// The flags in the local header, when they should differ.
         var localFlags: UInt16?
+        /// The checksum in the local header, when it should differ.
         var localCRC: UInt32?
+        /// The compressed size in the local header, when it should differ.
         var localCompressedSize: UInt32?
+        /// The uncompressed size in the local header, when it should differ.
         var localUncompressedSize: UInt32?
         /// Bytes after the payload: a data descriptor, honest or not.
         var trailer = Data()
@@ -36,8 +53,10 @@ struct ZipBuilder {
         /// where it was written — or `writeLocal` is false and it was never
         /// written on its own at all.
         var localOffset: UInt32?
+        /// Whether the local header is written at all.
         var writeLocal = true
 
+        /// A stored entry with honest sizes and checksum.
         static func stored(_ name: String, _ data: Data) -> Entry {
             let size = UInt32(data.count)
             return Entry(
@@ -46,6 +65,7 @@ struct ZipBuilder {
             )
         }
 
+        /// A deflated entry with honest sizes and checksum.
         static func deflated(_ name: String, _ data: Data) -> Entry {
             let squeezed = Deflate.compress(data)
             return Entry(
@@ -75,32 +95,43 @@ struct ZipBuilder {
         }
     }
 
+    /// The entries, in file order.
     var entries: [Entry]
-    /// End-record fields, where they should lie.
+    /// The disk number the end record says it is on.
     var thisDisk: UInt16 = 0
+    /// The disk number the end record says the directory starts on.
     var directoryDisk: UInt16 = 0
+    /// The entry count on this disk the end record claims.
     var entriesOnDisk: UInt16?
+    /// The total entry count the end record claims.
     var entryCount: UInt16?
     /// Bytes inside the central directory after the last counted record.
     var directoryTrailer = Data()
     /// A ZIP64 end-of-directory locator right before the end record.
     var zip64Locator = false
 
+    /// Creates a builder from its entries.
     init(_ entries: [Entry]) {
         self.entries = entries
     }
 
+    /// Assembles the archive bytes.
     func build() -> Data {
         var out = Data()
         var offsets: [UInt32] = []
+
         for entry in entries {
             offsets.append(entry.localOffset ?? UInt32(out.count))
+
             guard entry.writeLocal else { continue }
+
             out.append(entry.localHeader)
             out.append(entry.payload)
             out.append(entry.trailer)
         }
+
         let directoryOffset = UInt32(out.count)
+
         for (entry, offset) in zip(entries, offsets) {
             let nameData = Data(entry.name.utf8)
             out.le32(0x0201_4B50)
@@ -124,8 +155,10 @@ struct ZipBuilder {
             out.append(entry.centralExtra)
             out.append(entry.centralComment)
         }
+
         out.append(directoryTrailer)
         let directorySize = UInt32(out.count) - directoryOffset
+
         if zip64Locator {
             out.le32(0x0706_4B50)
             out.le32(0)
@@ -133,6 +166,7 @@ struct ZipBuilder {
             out.le32(0)
             out.le32(1)
         }
+
         out.le32(0x0605_4B50)
         out.le16(thisDisk)
         out.le16(directoryDisk)
@@ -145,12 +179,15 @@ struct ZipBuilder {
     }
 }
 
+/// Little-endian appends used by the builder.
 extension Data {
+    /// Appends `value` as two little-endian bytes.
     mutating func le16(_ value: UInt16) {
         append(UInt8(value & 0xFF))
         append(UInt8(value >> 8))
     }
 
+    /// Appends `value` as four little-endian bytes.
     mutating func le32(_ value: UInt32) {
         le16(UInt16(value & 0xFFFF))
         le16(UInt16(value >> 16))

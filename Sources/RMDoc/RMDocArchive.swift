@@ -21,10 +21,13 @@ public struct RMDocArchive: Sendable, Equatable {
     /// Export begins here: gather the document's files and pack.
     public init(files: [RMDocFile]) throws {
         guard !files.isEmpty else { throw RMDocError.emptyArchive }
+
         var seen: Set<String> = []
+
         for file in files where !seen.insert(file.name).inserted {
             throw RMDocError.duplicateName(file.name)
         }
+
         self.files = files
     }
 

@@ -3,8 +3,9 @@
 // found in the LICENSE file.
 
 import Foundation
-@testable import RMDoc
 import Testing
+
+@testable import RMDoc
 
 /// Three root files of a thousand bytes each, stored.
 private func threeFiles() throws -> URL {
@@ -17,8 +18,12 @@ private func threeFiles() throws -> URL {
     return url
 }
 
+/// Covers RMDocReadLimits: the ratio, entry, total and count ceilings, and the default values.
 @Suite("The caller's limits, weighed before anything is inflated")
 struct LimitsTests {
+    /// Writes a deflated 16 MiB entry and expects the default 200:1 ratio limit to refuse it
+    /// before anything is inflated or handed over. The format limits let it inflate in full,
+    /// and a filter that skips it reads without error.
     @Test("A real deflate bomb is refused on its ratio before it is inflated")
     func realDeflateBombIsRefused() throws {
         // Sixteen megabytes of one byte: deflate packs it at close to its
@@ -26,7 +31,9 @@ struct LimitsTests {
         // ratio limit stands between it and the allocation.
         let size = 16 << 20
         let url = temporaryArchive("bomb")
+
         defer { try? FileManager.default.removeItem(at: url) }
+
         let writer = try RMDocWriter(to: url, compression: .deflate)
         try writer.add(name: "\(documentID).content", data: Data("{}".utf8))
         try writer.add(name: "\(documentID).pdf", data: Data(count: size))
@@ -61,6 +68,9 @@ struct LimitsTests {
         #expect(read == ["\(documentID).content"])
     }
 
+    /// Unpacks a 100,000 byte deflated entry and expects it to pass with the default limits,
+    /// which exempt small entries, and to throw compressionRatioExceeded with a ratio of 10
+    /// and no threshold.
     @Test("The ratio ceiling is the caller's, and small entries are exempt by default")
     func ratioCeilingIsConfigurable() throws {
         let data = Data(repeating: 0x41, count: 100_000)
@@ -71,16 +81,21 @@ struct LimitsTests {
         #expect(try RMDocArchive(unpacking: zip).files.first?.data == data)
 
         let strict = RMDocReadLimits(maximumCompressionRatio: 10, compressionRatioThreshold: 0)
-        #expect(throws: RMDocReadError.compressionRatioExceeded(
-            name: entry.name, compressedSize: entry.compressedSize, uncompressedSize: data.count, limit: 10
-        )) {
+        #expect(
+            throws: RMDocReadError.compressionRatioExceeded(
+                name: entry.name, compressedSize: entry.compressedSize, uncompressedSize: data.count, limit: 10
+            )
+        ) {
             _ = try RMDocArchive(unpacking: zip, limits: strict)
         }
     }
 
+    /// Reads three 1000 byte entries with an entry limit of 999 and expects entryTooLarge for
+    /// the first with nothing handed over; a limit of 1000 reads all three.
     @Test("An entry declaring more than the per-entry ceiling is refused, named, before any is read")
     func entryTooLargeIsRefused() throws {
         let url = try threeFiles()
+
         defer { try? FileManager.default.removeItem(at: url) }
 
         var handed = 0
@@ -93,9 +108,12 @@ struct LimitsTests {
         #expect(try RMDocArchive(unpacking: url, limits: RMDocReadLimits(maximumEntrySize: 1000)).files.count == 3)
     }
 
+    /// Reads three 1000 byte entries with a total limit of 2500 and expects totalSizeExceeded
+    /// for the third with nothing handed over; skipping one entry makes the rest fit.
     @Test("The pass's total is weighed over every chosen entry before the first is read")
     func totalBudgetIsWeighedUpFront() throws {
         let url = try threeFiles()
+
         defer { try? FileManager.default.removeItem(at: url) }
 
         var handed = 0
@@ -115,9 +133,12 @@ struct LimitsTests {
         #expect(read == ["\(documentID).content", "\(documentID).pagedata"])
     }
 
+    /// Lists and reads a three-entry archive with an entry count limit of 2 and expects
+    /// tooManyEntries from both calls.
     @Test("More entries than the caller allows is refused before the directory is walked")
     func tooManyEntriesIsRefused() throws {
         let url = try threeFiles()
+
         defer { try? FileManager.default.removeItem(at: url) }
 
         let limits = RMDocReadLimits(maximumEntryCount: 2)
@@ -129,15 +150,20 @@ struct LimitsTests {
         }
     }
 
+    /// Lists a three-entry archive with one-byte size limits and expects all three entries,
+    /// since only the directory limits apply to listing.
     @Test("The listing weighs the directory's limits alone; the sizes are what it is for")
     func listingIgnoresSizeLimits() throws {
         let url = try threeFiles()
+
         defer { try? FileManager.default.removeItem(at: url) }
 
         let tight = RMDocReadLimits(maximumEntrySize: 1, maximumTotalSize: 1)
         #expect(try RMDocArchive.entries(in: url, limits: tight).count == 3)
     }
 
+    /// Decompresses 16 MiB of zeros with a declared length of 100 and of one byte short, and
+    /// expects nil for both; the exact length returns the data.
     @Test("Inflation stops at the promise: a stream with more to say is refused, not finished")
     func inflationNeverRunsPastTheDeclaredLength() {
         // Sixteen megabytes squeezed to a few kilobytes, declared as a
@@ -149,6 +175,7 @@ struct LimitsTests {
         #expect(Deflate.decompress(squeezed, count: 16 << 20) == Data(count: 16 << 20))
     }
 
+    /// Pins every field of RMDocReadLimits.default, and the ratio and threshold of .format.
     @Test("The defaults are the format's ceilings on size, 200:1 past a megabyte")
     func defaultsAreDocumented() {
         let limits = RMDocReadLimits.default

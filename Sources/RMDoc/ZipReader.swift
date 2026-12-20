@@ -29,7 +29,9 @@ import Foundation
 enum ZipReader {
     /// An entry, and where its payload sits in the file.
     struct Located {
+        /// The entry's metadata.
         let entry: RMDocEntry
+        /// The byte range of the payload within the file.
         let payload: Range<Int>
     }
 
@@ -50,6 +52,7 @@ enum ZipReader {
     ) throws {
         let chosen = try directory(of: data, limits: limits).filter { try include($0.entry) }
         try limits.check(chosen.lazy.map(\.entry))
+
         for located in chosen {
             let bytes = try contents(of: located, in: data, didInflate: didInflate, inflatingFrom: inflatingFrom)
             try body(RMDocFile(entry: located.entry, verifiedData: bytes))
@@ -66,6 +69,7 @@ enum ZipReader {
     ) throws -> Data {
         let entry = located.entry
         let bytes: Data
+
         if entry.isCompressed {
             didInflate?(entry)
             // Inflated in place, out of the archive's own bytes — mapped or
@@ -78,22 +82,26 @@ enum ZipReader {
                 inflatingFrom?(payload)
                 return Deflate.decompress(payload, count: entry.uncompressedSize)
             }
+
             guard let inflated else {
                 throw RMDocError.malformedArchive("deflated entry does not inflate: \(entry.name)")
             }
+
             bytes = inflated
         } else {
             // A stored payload is the file itself, and its length is the
             // declared size the limits have already weighed.
             let base = data.startIndex
-            bytes = data.subdata(in: base + located.payload.lowerBound ..< base + located.payload.upperBound)
+            bytes = data.subdata(in: base + located.payload.lowerBound..<base + located.payload.upperBound)
         }
+
         // Over the entry's own bytes, which for a deflated entry is what
         // came out — the checksum a zip carries is of the payload, never
         // of its compressed form.
         guard CRC32.checksum(bytes) == entry.crc32 else {
             throw RMDocError.checksumMismatch(name: entry.name)
         }
+
         return bytes
     }
 
@@ -104,9 +112,11 @@ enum ZipReader {
     /// the first thing wrong, and the tests pin which that is.
     static func directory(of data: Data, limits: RMDocReadLimits = .default) throws -> [Located] {
         let bytes = Bytes(data: data)
+
         guard let end = findEndRecord(in: bytes) else {
             throw RMDocError.notAnArchive
         }
+
         let thisDisk = try bytes.u16(end + 4)
         let directoryDisk = try bytes.u16(end + 6)
         let entriesOnDisk = try bytes.u16(end + 8)
@@ -119,22 +129,29 @@ enum ZipReader {
         // record's own fields are ZIP64's sentinels, the directory's end is
         // unknowable and the signature is taken at its word.
         let locator = end - 20
+
         if locator >= 0, try bytes.u32(locator) == 0x0706_4B50 {
             let sentinel = directorySize == 0xFFFF_FFFF || directoryOffset == 0xFFFF_FFFF
+
             if sentinel || locator >= directoryOffset + directorySize {
                 throw RMDocReadError.zip64Unsupported
             }
         }
+
         guard thisDisk == 0, directoryDisk == 0, entriesOnDisk == entryCount else {
             throw RMDocReadError.spannedArchive
         }
+
         guard entryCount <= limits.maximumEntryCount else {
             throw RMDocReadError.tooManyEntries(count: entryCount, limit: limits.maximumEntryCount)
         }
+
         let directoryEnd = directoryOffset + directorySize
+
         guard directoryEnd <= end else {
             throw RMDocError.malformedArchive("central directory outside the file")
         }
+
         // After the structural check, so a size that lies is named as a lie;
         // before the walk, so a directory too large to list costs nothing.
         guard directorySize <= limits.maximumDirectorySize else {
@@ -145,34 +162,42 @@ enum ZipReader {
         records.reserveCapacity(min(entryCount, directorySize / 46))
         var names: Set<String> = []
         var cursor = directoryOffset
-        for _ in 0 ..< entryCount {
+
+        for _ in 0..<entryCount {
             let record = try record(
                 at: cursor, in: bytes, directoryOffset: directoryOffset, directoryEnd: directoryEnd,
                 maximumNameLength: limits.maximumNameLength
             )
             let name = record.located.entry.name
+
             guard names.insert(name).inserted else {
                 throw RMDocError.duplicateName(name)
             }
+
             records.append(record)
             cursor = record.end
         }
+
         // A directory longer than its count hides entries from this reader
         // that another reader would see; two readers must not disagree about
         // what an archive holds.
         guard cursor == directoryEnd else {
             throw RMDocError.malformedArchive("central directory holds more than the end record counts")
         }
+
         guard !records.isEmpty else { throw RMDocError.emptyArchive }
+
         // Two records pointing into the same bytes is how a few kilobytes
         // become a petabyte of output without one entry looking unusual —
         // the overlapping-entry bomb. An honest archive lays its entries end
         // to end.
         let ordered = records.sorted { $0.region.lowerBound < $1.region.lowerBound }
+
         for (previous, next) in zip(ordered, ordered.dropFirst())
         where previous.region.upperBound > next.region.lowerBound {
             throw RMDocError.malformedArchive("entries overlap: \(next.located.entry.name)")
         }
+
         return records.map(\.located)
     }
 
@@ -182,16 +207,21 @@ enum ZipReader {
     /// itself, or the signature inside some entry's payload would pass.
     private static func findEndRecord(in bytes: Bytes) -> Int? {
         guard bytes.count >= 22 else { return nil }
+
         let lowest = max(0, bytes.count - 22 - 0xFFFF)
         var offset = bytes.count - 22
+
         while offset >= lowest {
             if (try? bytes.u32(offset)) == 0x0605_4B50,
-               let comment = try? bytes.u16(offset + 20),
-               offset + 22 + comment == bytes.count {
+                let comment = try? bytes.u16(offset + 20),
+                offset + 22 + comment == bytes.count
+            {
                 return offset
             }
+
             offset -= 1
         }
+
         return nil
     }
 
@@ -203,27 +233,34 @@ enum ZipReader {
     /// The incoming Data may be a slice with a non-zero start, so every
     /// absolute offset is taken from its own `startIndex`.
     struct Bytes {
+        /// The archive bytes, which may be a slice with a non-zero start.
         let data: Data
+        /// The number of bytes in the archive.
         var count: Int { data.count }
 
+        /// The little-endian 16-bit value at `offset`, or an error if it runs past the file.
         func u16(_ offset: Int) throws -> Int {
             guard offset >= 0, offset + 2 <= data.count else {
                 throw RMDocError.malformedArchive("a field runs past the file")
             }
+
             let base = data.startIndex + offset
             return Int(data[base]) | Int(data[base + 1]) << 8
         }
 
+        /// The little-endian 32-bit value at `offset`, or an error if it runs past the file.
         func u32(_ offset: Int) throws -> Int {
             try u16(offset) | u16(offset + 2) << 16
         }
 
+        /// The `length` bytes at `offset`, or an error if they run past the file.
         func slice(_ offset: Int, _ length: Int) throws -> Data {
             guard offset >= 0, length >= 0, offset + length <= data.count else {
                 throw RMDocError.malformedArchive("a field runs past the file")
             }
+
             let base = data.startIndex + offset
-            return data[base ..< base + length]
+            return data[base..<base + length]
         }
     }
 }

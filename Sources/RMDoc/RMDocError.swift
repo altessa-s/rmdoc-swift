@@ -29,6 +29,7 @@ public enum RMDocError: Error, Equatable, Sendable {
     /// purpose: no export we have seen comes near four gigabytes, and a
     /// refusal that names the file beats a silently wrapped length.
     case fileTooLarge(name: String)
+    /// The archive as a whole would exceed what 32-bit zip fields can describe.
     case archiveTooLarge
     /// The bytes do not read as a zip at all.
     case notAnArchive
@@ -51,31 +52,35 @@ public enum RMDocError: Error, Equatable, Sendable {
     case archiveFinished
 }
 
-// Equality spelled out rather than synthesised.
-//
-// `@frozen` lets a consumer compare two values directly, through the witness
-// the compiler derives — and that witness is internal, so it is absent from
-// this module's symbol table when RMDoc is linked as a binary framework. A
-// generic comparison still goes through the exported protocol witness and is
-// fine; a concrete one — `error == .notAnArchive`, with both types in view —
-// resolves in a release build, where it is inlined, and fails to link in a
-// debug one. Declaring `==` here puts the comparison behind an exported
-// symbol, which costs nothing and keeps `@frozen`: a new case must still
-// break a consumer's build rather than fall into an `@unknown default`.
+/// Equality for `RMDocError`, spelled out rather than synthesised so it is an exported symbol.
+///
+/// `@frozen` lets a consumer compare two values directly, through the witness
+/// the compiler derives, and that witness is internal, so it is absent from
+/// this module's symbol table when RMDoc is linked as a binary framework. A
+/// generic comparison still goes through the exported protocol witness and is
+/// fine; a concrete one (`error == .notAnArchive`, with both types in view)
+/// resolves in a release build, where it is inlined, and fails to link in a
+/// debug one. Declaring `==` here puts the comparison behind an exported
+/// symbol, which costs nothing and keeps `@frozen`: a new case must still
+/// break a consumer's build rather than fall into an `@unknown default`.
 extension RMDocError {
+    /// Whether two errors are the same case with equal payloads.
     public static func == (lhs: RMDocError, rhs: RMDocError) -> Bool {
         switch (lhs, rhs) {
         case (.emptyArchive, .emptyArchive),
-             (.archiveTooLarge, .archiveTooLarge),
-             (.notAnArchive, .notAnArchive),
-             (.archiveFinished, .archiveFinished):
+            (.archiveTooLarge, .archiveTooLarge),
+            (.notAnArchive, .notAnArchive),
+            (.archiveFinished, .archiveFinished):
             true
-        case let (.invalidName(left), .invalidName(right)): left == right
-        case let (.duplicateName(left), .duplicateName(right)): left == right
-        case let (.fileTooLarge(left), .fileTooLarge(right)): left == right
-        case let (.malformedArchive(left), .malformedArchive(right)): left == right
-        case let (.checksumMismatch(left), .checksumMismatch(right)): left == right
-        case let (.unsupportedCompression(leftName, leftMethod), .unsupportedCompression(rightName, rightMethod)):
+        case (.invalidName(let left), .invalidName(let right)): left == right
+        case (.duplicateName(let left), .duplicateName(let right)): left == right
+        case (.fileTooLarge(let left), .fileTooLarge(let right)): left == right
+        case (.malformedArchive(let left), .malformedArchive(let right)): left == right
+        case (.checksumMismatch(let left), .checksumMismatch(let right)): left == right
+        case (
+            .unsupportedCompression(let leftName, let leftMethod),
+            .unsupportedCompression(let rightName, let rightMethod)
+        ):
             leftName == rightName && leftMethod == rightMethod
         default: false
         }

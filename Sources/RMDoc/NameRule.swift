@@ -16,7 +16,7 @@ enum NameRule {
     /// that begins with a dot.
     static func device(_ name: String) throws {
         try validate(name) { components in
-            (1 ... 2).contains(components.count)
+            (1...2).contains(components.count)
                 && components.allSatisfy { $0.first != "." }
         }
     }
@@ -35,12 +35,15 @@ enum NameRule {
     /// so a file and the directory entry it came from answer alike.
     static func documentID(of name: String) -> String {
         let scalars = name.unicodeScalars
+
         if let slash = scalars.firstIndex(of: "/") {
             return String(scalars[..<slash])
         }
+
         if let dot = scalars.firstIndex(of: ".") {
             return String(scalars[..<dot])
         }
+
         return name
     }
 
@@ -65,20 +68,23 @@ enum NameRule {
         _ name: String, _ layout: ([String.UnicodeScalarView.SubSequence]) -> Bool
     ) throws {
         let utf8 = name.utf8
+
         guard utf8.count <= maximumLength else { throw RMDocError.invalidName(name) }
 
         // A drive prefix can resolve outside the destination even without a slash.
         if utf8.dropFirst().first == 0x3A, let drive = utf8.first,
-           (65 ... 90).contains(drive) || (97 ... 122).contains(drive) {
+            (65...90).contains(drive) || (97...122).contains(drive)
+        {
             throw RMDocError.invalidName(name)
         }
 
         let scalars = name.unicodeScalars
         let components = scalars.split(separator: "/", omittingEmptySubsequences: false)
+
         guard components.allSatisfy({ !$0.isEmpty }),
-              !scalars.contains("\\"),
-              scalars.allSatisfy(isSafe),
-              layout(components)
+            !scalars.contains("\\"),
+            scalars.allSatisfy(isSafe),
+            layout(components)
         else {
             throw RMDocError.invalidName(name)
         }
@@ -94,7 +100,8 @@ enum NameRule {
     /// executable. These names arrive off the wire and are written to a
     /// disk somebody then looks at, which is the whole of the argument.
     private static func isSafe(_ scalar: Unicode.Scalar) -> Bool {
-        guard scalar.value >= 0x20, !(0x7F ... 0x9F).contains(scalar.value) else { return false }
+        guard scalar.value >= 0x20, !(0x7F...0x9F).contains(scalar.value) else { return false }
+
         return scalar.properties.generalCategory != .format
     }
 }

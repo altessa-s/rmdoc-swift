@@ -12,15 +12,20 @@ import Foundation
 /// so files constructed by callers and files read from archives follow
 /// the same device layout.
 public struct RMDocFile: Sendable, Equatable {
+    /// The file name, checked against the device layout.
     public let name: String
+    /// The file's bytes.
     public let data: Data
 
+    /// Creates a file, throwing when `name` is not a valid device name.
     public init(name: String, data: Data) throws {
         try NameRule.device(name)
+
         // The store method carries a 32-bit length; see `RMDocError`.
         guard data.count <= 0xFFFF_FFFF else {
             throw RMDocError.fileTooLarge(name: name)
         }
+
         self.name = name
         self.data = data
     }
