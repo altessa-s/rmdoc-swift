@@ -105,6 +105,17 @@ enum ZipReader {
         return bytes
     }
 
+    /// Where the central directory sits and how many records it holds, as
+    /// the end record states them once they have been checked.
+    private struct Extent {
+        /// How many records the end record counts.
+        let entryCount: Int
+        /// Where the first directory record begins.
+        let offset: Int
+        /// Where the directory ends: its offset plus its size.
+        let end: Int
+    }
+
     /// The table of contents, every claim in it checked and nothing
     /// inflated.
     ///
@@ -112,7 +123,27 @@ enum ZipReader {
     /// the first thing wrong, and the tests pin which that is.
     static func directory(of data: Data, limits: RMDocReadLimits = .default) throws -> [Located] {
         let bytes = Bytes(data: data)
+        let extent = try directoryExtent(in: bytes, limits: limits)
+        let records = try walkRecords(in: bytes, extent: extent, maximumNameLength: limits.maximumNameLength)
 
+        // Two records pointing into the same bytes is how a few kilobytes
+        // become a petabyte of output without one entry looking unusual —
+        // the overlapping-entry bomb. An honest archive lays its entries end
+        // to end.
+        let ordered = records.sorted { $0.region.lowerBound < $1.region.lowerBound }
+
+        for (previous, next) in zip(ordered, ordered.dropFirst())
+        where previous.region.upperBound > next.region.lowerBound {
+            throw RMDocError.malformedArchive("entries overlap: \(next.located.entry.name)")
+        }
+
+        return records.map(\.located)
+    }
+
+    /// Finds the end record and checks what it says about the directory:
+    /// no ZIP64, one disk, a count and a size inside the limits, and a
+    /// directory that ends before the end record begins.
+    private static func directoryExtent(in bytes: Bytes, limits: RMDocReadLimits) throws -> Extent {
         guard let end = findEndRecord(in: bytes) else {
             throw RMDocError.notAnArchive
         }
@@ -158,15 +189,22 @@ enum ZipReader {
             throw RMDocReadError.directoryTooLarge(size: directorySize, limit: limits.maximumDirectorySize)
         }
 
-        var records: [Record] = []
-        records.reserveCapacity(min(entryCount, directorySize / 46))
-        var names: Set<String> = []
-        var cursor = directoryOffset
+        return Extent(entryCount: entryCount, offset: directoryOffset, end: directoryEnd)
+    }
 
-        for _ in 0..<entryCount {
+    /// Reads the records the end record counts, one after another, refusing
+    /// a name used twice, a directory with bytes left over, and one with no
+    /// records at all.
+    private static func walkRecords(in bytes: Bytes, extent: Extent, maximumNameLength: Int) throws -> [Record] {
+        var records: [Record] = []
+        records.reserveCapacity(min(extent.entryCount, (extent.end - extent.offset) / 46))
+        var names: Set<String> = []
+        var cursor = extent.offset
+
+        for _ in 0..<extent.entryCount {
             let record = try record(
-                at: cursor, in: bytes, directoryOffset: directoryOffset, directoryEnd: directoryEnd,
-                maximumNameLength: limits.maximumNameLength
+                at: cursor, in: bytes, directoryOffset: extent.offset, directoryEnd: extent.end,
+                maximumNameLength: maximumNameLength
             )
             let name = record.located.entry.name
 
@@ -181,24 +219,13 @@ enum ZipReader {
         // A directory longer than its count hides entries from this reader
         // that another reader would see; two readers must not disagree about
         // what an archive holds.
-        guard cursor == directoryEnd else {
+        guard cursor == extent.end else {
             throw RMDocError.malformedArchive("central directory holds more than the end record counts")
         }
 
         guard !records.isEmpty else { throw RMDocError.emptyArchive }
 
-        // Two records pointing into the same bytes is how a few kilobytes
-        // become a petabyte of output without one entry looking unusual —
-        // the overlapping-entry bomb. An honest archive lays its entries end
-        // to end.
-        let ordered = records.sorted { $0.region.lowerBound < $1.region.lowerBound }
-
-        for (previous, next) in zip(ordered, ordered.dropFirst())
-        where previous.region.upperBound > next.region.lowerBound {
-            throw RMDocError.malformedArchive("entries overlap: \(next.located.entry.name)")
-        }
-
-        return records.map(\.located)
+        return records
     }
 
     /// The end record is found from the tail: it is the one structure with a
