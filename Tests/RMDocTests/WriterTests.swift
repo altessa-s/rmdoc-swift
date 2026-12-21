@@ -294,4 +294,25 @@ struct WriterTests {
         // And what it already wrote is still a whole archive.
         #expect(try RMDocArchive(unpacking: out).files.count == 1)
     }
+
+    /// Writes one good entry, then starts a second whose payload throws partway, and expects
+    /// the error passed through, the output deleted, and the writer closed to further use.
+    @Test("A failure partway through an entry deletes the output and closes the writer")
+    func failedEntryDeletesOutput() throws {
+        let manager = FileManager.default
+        let out = manager.temporaryDirectory.appending(path: "rmdoc-failed-\(UUID().uuidString)")
+
+        defer { try? manager.removeItem(at: out) }
+
+        let writer = try RMDocWriter(to: out)
+        try writer.add(name: "\(documentID).content", data: Data("x".utf8))
+        #expect(manager.fileExists(atPath: out.path(percentEncoded: false)))
+        #expect(throws: CocoaError(.fileReadUnknown)) {
+            try writer.writeEntry(name: "\(documentID).metadata", payloadSize: 0) {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        #expect(!manager.fileExists(atPath: out.path(percentEncoded: false)))
+        #expect(throws: RMDocError.archiveFinished) { try writer.finish() }
+    }
 }

@@ -22,15 +22,21 @@ import Foundation
 /// our own reader accepts only by checking it against the directory.
 /// Patching keeps what is written inside the subset.
 ///
-/// A throw from any method leaves a half-written file behind; the caller
-/// who staged the output throws it away. Not `Sendable` on purpose: one
-/// writer, one file, one caller.
+/// A refusal of a bad or repeated name, of a source that will not open, or
+/// of an entry whose known size the 32-bit fields cannot hold comes before
+/// anything is written, and the writer stays usable. A throw once an entry
+/// has started to go out closes the writer and deletes the output, because
+/// what is on disk by then is a header with no honest payload behind it.
+/// That includes a stream added with `add(name:contentsOf:)` that turns out
+/// too large while it is copied: its local header has already gone out. Not `Sendable` on
+/// purpose: one writer, one file, one caller.
 ///
-/// `finish()` is not optional. Without it the file ends after the last
-/// payload with no central directory behind it, which is not a zip and
-/// which nothing here can report — `deinit` closes the handle and has no
-/// way to throw. A caller that may leave by an error path should stage the
-/// output and promote it only after `finish()` returns.
+/// `finish()` is not optional. A writer dropped without it leaves an
+/// unfinished archive on disk: the file ends after the last payload with
+/// no central directory behind it, which is not a zip and which nothing
+/// here can report — `deinit` closes the handle and has no way to throw.
+/// A caller that may leave by an error path should stage the output and
+/// promote it only after `finish()` returns.
 public final class RMDocWriter {
     /// How entries go into the file. Store is the shape some official
     /// exports use; the current desktop app deflates, and a live tablet,
@@ -70,6 +76,8 @@ public final class RMDocWriter {
 
     /// The file the archive streams into.
     private let handle: FileHandle
+    /// Where the output lives, so a failed entry can delete it.
+    private let url: URL
     /// The method used for entries that do not name their own.
     private let compression: Compression
     /// The name layout the writer enforces.
@@ -97,10 +105,13 @@ public final class RMDocWriter {
             try handle.truncate(atOffset: 0)
         }
 
+        self.url = url
         self.compression = compression
         self.layout = layout
     }
 
+    /// Closes the handle and nothing more. An archive dropped before
+    /// `finish()` stays on disk unfinished, as the type's comment says.
     deinit {
         try? handle.close()
     }
@@ -240,7 +251,9 @@ public final class RMDocWriter {
     }
 
     /// Checks the limits for one entry, writes it through `write`, and records it for the directory.
-    private func writeEntry(name: String, payloadSize: UInt64, _ write: () throws -> ZipWriter.Record) throws {
+    /// A throw from `write` closes the writer and deletes the partial output. Internal rather than
+    /// private so a test can drive that path without a source that fails halfway.
+    func writeEntry(name: String, payloadSize: UInt64, _ write: () throws -> ZipWriter.Record) throws {
         let nameSize = UInt64(name.utf8.count)
 
         guard records.count < Int(UInt16.max) else { throw RMDocError.archiveTooLarge }
@@ -255,6 +268,7 @@ public final class RMDocWriter {
         } catch {
             finished = true
             try? handle.close()
+            try? FileManager.default.removeItem(at: url)
             throw error
         }
     }
