@@ -159,7 +159,7 @@ copy.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/altessa-s/rmdoc-swift.git", from: "1.0.2"),
+    .package(url: "https://github.com/altessa-s/rmdoc-swift.git", from: "1.0.3"),
     // or, beside a checkout: .package(path: "../rmdoc-swift")
 ],
 targets: [
