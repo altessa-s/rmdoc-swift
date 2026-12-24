@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright 2026 ALTESSA SOLUTIONS INC.
+# SPDX-License-Identifier: MIT
 # Select the newest Xcode installed on a CI runner.
 #
 # `Package.swift` asks for tools 6.3, and a runner image whose default Xcode is

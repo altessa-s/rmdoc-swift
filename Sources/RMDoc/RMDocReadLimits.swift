@@ -168,23 +168,29 @@ public struct RMDocReadLimits: Sendable, Equatable {
         let ratio = max(maximumCompressionRatio, 1)
         var total = 0
         var compressedTotal = 0
+
         for entry in entries {
             guard entry.compressedSize <= maximumCompressedEntrySize else {
                 throw RMDocReadError.compressedEntryTooLarge(
                     name: entry.name, size: entry.compressedSize, limit: maximumCompressedEntrySize
                 )
             }
+
             compressedTotal += entry.compressedSize
+
             guard compressedTotal <= maximumCompressedTotalSize else {
                 throw RMDocReadError.compressedTotalSizeExceeded(name: entry.name, limit: maximumCompressedTotalSize)
             }
+
             guard entry.uncompressedSize <= maximumEntrySize else {
                 throw RMDocReadError.entryTooLarge(
                     name: entry.name, size: entry.uncompressedSize, limit: maximumEntrySize
                 )
             }
+
             if entry.uncompressedSize > compressionRatioThreshold {
                 let (allowed, overflow) = entry.compressedSize.multipliedReportingOverflow(by: ratio)
+
                 if !overflow, entry.uncompressedSize > allowed {
                     throw RMDocReadError.compressionRatioExceeded(
                         name: entry.name,
@@ -194,7 +200,9 @@ public struct RMDocReadLimits: Sendable, Equatable {
                     )
                 }
             }
+
             total += entry.uncompressedSize
+
             guard total <= maximumTotalSize else {
                 throw RMDocReadError.totalSizeExceeded(name: entry.name, limit: maximumTotalSize)
             }

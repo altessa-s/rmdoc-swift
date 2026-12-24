@@ -59,39 +59,47 @@ public enum RMDocReadError: Error, Equatable, Sendable {
     case spannedArchive
 }
 
-// Spelled out for the reason `RMDocError`'s is: a concrete comparison in a
-// consumer must go through an exported symbol when this module is linked as
-// a binary framework.
+/// Equality for `RMDocReadError`, spelled out so it is an exported symbol.
+///
+/// A concrete comparison in a consumer must go through an exported symbol
+/// when this module is linked as a binary framework, as with `RMDocError`.
 extension RMDocReadError {
+    /// Whether two errors are the same case with equal payloads.
     public static func == (lhs: RMDocReadError, rhs: RMDocReadError) -> Bool {
         switch (lhs, rhs) {
         case (.zip64Unsupported, .zip64Unsupported),
-             (.spannedArchive, .spannedArchive):
+            (.spannedArchive, .spannedArchive):
             true
-        case let (.tooManyEntries(leftCount, leftLimit), .tooManyEntries(rightCount, rightLimit)):
+        case (.tooManyEntries(let leftCount, let leftLimit), .tooManyEntries(let rightCount, let rightLimit)):
             leftCount == rightCount && leftLimit == rightLimit
-        case let (.entryTooLarge(leftName, leftSize, leftLimit), .entryTooLarge(rightName, rightSize, rightLimit)):
+        case (
+            .entryTooLarge(let leftName, let leftSize, let leftLimit),
+            .entryTooLarge(let rightName, let rightSize, let rightLimit)
+        ):
             leftName == rightName && leftSize == rightSize && leftLimit == rightLimit
-        case let (.totalSizeExceeded(leftName, leftLimit), .totalSizeExceeded(rightName, rightLimit)):
+        case (.totalSizeExceeded(let leftName, let leftLimit), .totalSizeExceeded(let rightName, let rightLimit)):
             leftName == rightName && leftLimit == rightLimit
-        case let (
-            .compressionRatioExceeded(leftName, leftCompressed, leftUncompressed, leftLimit),
-            .compressionRatioExceeded(rightName, rightCompressed, rightUncompressed, rightLimit)
+        case (
+            .compressionRatioExceeded(let leftName, let leftCompressed, let leftUncompressed, let leftLimit),
+            .compressionRatioExceeded(let rightName, let rightCompressed, let rightUncompressed, let rightLimit)
         ):
             leftName == rightName && leftCompressed == rightCompressed
                 && leftUncompressed == rightUncompressed && leftLimit == rightLimit
-        case let (
-            .compressedEntryTooLarge(leftName, leftSize, leftLimit),
-            .compressedEntryTooLarge(rightName, rightSize, rightLimit)
+        case (
+            .compressedEntryTooLarge(let leftName, let leftSize, let leftLimit),
+            .compressedEntryTooLarge(let rightName, let rightSize, let rightLimit)
         ):
             leftName == rightName && leftSize == rightSize && leftLimit == rightLimit
-        case let (.compressedTotalSizeExceeded(leftName, leftLimit), .compressedTotalSizeExceeded(rightName, rightLimit)):
+        case (
+            .compressedTotalSizeExceeded(let leftName, let leftLimit),
+            .compressedTotalSizeExceeded(let rightName, let rightLimit)
+        ):
             leftName == rightName && leftLimit == rightLimit
-        case let (.directoryTooLarge(leftSize, leftLimit), .directoryTooLarge(rightSize, rightLimit)):
+        case (.directoryTooLarge(let leftSize, let leftLimit), .directoryTooLarge(let rightSize, let rightLimit)):
             leftSize == rightSize && leftLimit == rightLimit
-        case let (.nameTooLong(leftLength, leftLimit), .nameTooLong(rightLength, rightLimit)):
+        case (.nameTooLong(let leftLength, let leftLimit), .nameTooLong(let rightLength, let rightLimit)):
             leftLength == rightLength && leftLimit == rightLimit
-        case let (.encryptedEntry(left), .encryptedEntry(right)):
+        case (.encryptedEntry(let left), .encryptedEntry(let right)):
             left == right
         default:
             false

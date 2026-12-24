@@ -3,8 +3,9 @@
 // found in the LICENSE file.
 
 import Foundation
-@testable import RMDoc
 import Testing
+
+@testable import RMDoc
 
 /// What the end record of `zip` says the central directory spans.
 private func declaredDirectorySize(_ zip: Data) throws -> Int {
@@ -20,7 +21,8 @@ private func deviceName(length: Int, in document: String = documentID) -> String
 /// The values the documentation recommends for somebody else's file.
 private let untrusted = RMDocReadLimits(maximumDirectorySize: 16 << 20, maximumNameLength: 1024)
 
-/// Every read this package offers, each made to throw what it throws.
+/// Returns closures that run each read entry point on `zip` with `limits`: listing, unpacking,
+/// forEachFile with and without a filter, and forEachFile from a file URL.
 private func everyRead(of zip: Data, limits: RMDocReadLimits) -> [() throws -> Void] {
     let url = temporaryArchive("directory-limits")
     return [
@@ -30,14 +32,21 @@ private func everyRead(of zip: Data, limits: RMDocReadLimits) -> [() throws -> V
         { try RMDocArchive.forEachFile(unpacking: zip, limits: limits, where: { _ in false }, { _ in }) },
         {
             try zip.write(to: url)
+
             defer { try? FileManager.default.removeItem(at: url) }
+
             try RMDocArchive.forEachFile(unpacking: url, limits: limits) { _ in }
         },
     ]
 }
 
+/// Covers the directory-level limits, maximumDirectorySize and maximumNameLength, which are
+/// weighed before any entry is decoded.
 @Suite("The directory's own limits, weighed before it is listed")
 struct DirectoryLimitsTests {
+    /// Reads an archive with one hostile "../evil" record, with a directory limit one byte under
+    /// its size, and expects directoryTooLarge from every read. At exactly the size the walk
+    /// starts and the record's name is refused instead.
     @Test("A directory over the limit is refused before its first record is read")
     func directoryTooLargeIsRefusedFirst() throws {
         // The one record is hostile: reading it at all would refuse the
@@ -46,26 +55,33 @@ struct DirectoryLimitsTests {
         let zip = ZipBuilder([.stored("../evil", Data("x".utf8))]).build()
         let size = try declaredDirectorySize(zip)
         let tight = RMDocReadLimits(maximumDirectorySize: size - 1)
+
         for read in everyRead(of: zip, limits: tight) {
             #expect(throws: RMDocReadError.directoryTooLarge(size: size, limit: size - 1), performing: read)
         }
+
         // At the limit the walk begins, and the record is what refuses.
         for read in everyRead(of: zip, limits: RMDocReadLimits(maximumDirectorySize: size)) {
             #expect(throws: RMDocError.invalidName("../evil"), performing: read)
         }
     }
 
+    /// Raises the end record's directory size past the end of the file and expects malformedArchive
+    /// for a directory outside the file, even under a one-byte directory limit.
     @Test("A directory that claims to run past the file is malformed, not merely too large")
     func lyingDirectoryIsNamedAsALie() throws {
         var zip = ZipBuilder([.stored("\(documentID).content", Data("{}".utf8))]).build()
         // The end record's directory size, raised past the file.
         let field = zip.count - 22 + 12
-        zip.replaceSubrange(field ..< field + 4, with: [0xF0, 0xFF, 0xFF, 0x0F])
+        zip.replaceSubrange(field..<field + 4, with: [0xF0, 0xFF, 0xFF, 0x0F])
         #expect(throws: RMDocError.malformedArchive("central directory outside the file")) {
             _ = try RMDocArchive.entries(in: zip, limits: RMDocReadLimits(maximumDirectorySize: 1))
         }
     }
 
+    /// Reads a hostile 1025-byte name under a name limit of 1024 and expects nameTooLong from every
+    /// read, not invalidName. A valid name of 1025 bytes is refused the same way, one of 1024 bytes
+    /// reads, and the default limits list the long one.
     @Test("A name over the limit is refused on its length, before it is decoded")
     func nameTooLongIsRefusedBeforeDecoding() throws {
         // Hostile as well as long: decoded and validated, it would be
@@ -73,6 +89,7 @@ struct DirectoryLimitsTests {
         let long = "../" + String(repeating: "a", count: 1022)
         #expect(long.utf8.count == 1025)
         let zip = ZipBuilder([.stored(long, Data("x".utf8))]).build()
+
         for read in everyRead(of: zip, limits: untrusted) {
             #expect(throws: RMDocReadError.nameTooLong(length: 1025, limit: 1024), performing: read)
         }
@@ -89,26 +106,34 @@ struct DirectoryLimitsTests {
         #expect(try RMDocArchive.entries(in: over).count == 1)
     }
 
+    /// Reads a 1025-byte name that is not UTF-8 and expects nameTooLong under a limit of 1024, and
+    /// malformedArchive for a name that is not UTF-8 once the limit is 1025.
     @Test("A name that is not UTF-8 is refused on its length first, and as not UTF-8 within it")
     func lengthIsWeighedBeforeTheNameIsDecoded() throws {
         // 1 025 bytes that no decoder accepts: had the name been decoded
         // before its length was weighed, the refusal would name the encoding.
         let zip = notUTF8(length: 1025)
+
         for read in everyRead(of: zip, limits: untrusted) {
             #expect(throws: RMDocReadError.nameTooLong(length: 1025, limit: 1024), performing: read)
         }
+
         // With room for it, the same name reaches the decoder and fails there.
         let roomy = RMDocReadLimits(maximumNameLength: 1025)
+
         for read in everyRead(of: zip, limits: roomy) {
             #expect(throws: RMDocError.malformedArchive("entry name is not UTF-8"), performing: read)
         }
     }
 
+    /// Lists 300 entries with 60,000-byte names, a directory over 16 MiB. The recommended limits
+    /// refuse it with directoryTooLarge, a name limit alone gives nameTooLong, and the default and
+    /// format limits list all 300.
     @Test("A directory of huge names is refused when the host asks, and listed by default")
     func hugeNamesNeedTheFormatPreset() throws {
         // Three hundred names of sixty thousand bytes: an 18 MB directory,
         // the shape that made a listing cost hundreds of megabytes.
-        let entries = (0 ..< 300).map { index in
+        let entries = (0..<300).map { index in
             ZipBuilder.Entry.stored(
                 deviceName(length: 60000, in: String(format: "6c9a4bd0-0000-4000-8000-%012d", index)), Data()
             )
@@ -129,6 +154,8 @@ struct DirectoryLimitsTests {
         #expect(try RMDocArchive.entries(in: zip, limits: .format).count == 300)
     }
 
+    /// Packs 65,535 entries with tablet-style names and expects a directory under 9 MiB, which the
+    /// recommended limits both list and read in full.
     @Test("The recommended limits accept a tablet-shaped archive at the format's full entry count")
     func defaultsAcceptARealisticMaximum() throws {
         // 65 535 entries named the way a notebook's are — pages, their
@@ -136,6 +163,7 @@ struct DirectoryLimitsTests {
         // most entries any archive may hold, at real names.
         var files = [try RMDocFile(name: "\(documentID).content", data: Data("{}".utf8))]
         var page = 0
+
         while files.count < 0xFFFF {
             let pageID = String(format: "aaaaaaaa-0000-4000-8000-%012d", page)
             let names = [
@@ -143,11 +171,14 @@ struct DirectoryLimitsTests {
                 "\(documentID)/\(pageID)-metadata.json",
                 "\(documentID).thumbnails/\(pageID).png",
             ]
+
             for name in names.prefix(0xFFFF - files.count) {
                 files.append(try RMDocFile(name: name, data: Data()))
             }
+
             page += 1
         }
+
         let data = try RMDocArchive(files: files).packed()
         let size = try declaredDirectorySize(data)
         // Comfortably inside: 16 MiB leaves room for names longer than a
@@ -159,6 +190,8 @@ struct DirectoryLimitsTests {
         #expect(read == 0xFFFF)
     }
 
+    /// Pins that the default and format limits leave the directory and name limits at the format
+    /// maximum, that an initialiser omitting them takes the defaults, and the other format limits.
     @Test("The directory's limits are opt-in: both presets keep 0.11.0's, the format's own")
     func presetsAndInitialisers() {
         #expect(RMDocReadLimits.default.maximumDirectorySize == .max)
@@ -185,9 +218,11 @@ private func notUTF8(length: Int) -> Data {
     let placeholder = String(repeating: "Q", count: length)
     var zip = ZipBuilder([.stored(placeholder, Data("x".utf8))]).build()
     var from = zip.startIndex
-    while let found = zip.range(of: Data(placeholder.utf8), in: from ..< zip.endIndex) {
+
+    while let found = zip.range(of: Data(placeholder.utf8), in: from..<zip.endIndex) {
         zip[found.lowerBound] = 0xFF
         from = found.upperBound
     }
+
     return zip
 }

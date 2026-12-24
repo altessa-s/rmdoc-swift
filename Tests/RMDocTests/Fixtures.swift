@@ -10,9 +10,12 @@ import Testing
 // round-trip test packs, and the hand-built archive the reader tests need
 // because the packer will not produce a hostile name.
 
+/// The document identifier shared by the sample files.
 let documentID = "6c9a4bd0-0000-4000-8000-000000000001"
+/// The identifier of the sample page.
 let pageID = "aaaaaaaa-0000-4000-8000-000000000002"
 
+/// A small archive of one document: content, metadata and page data files, and one page.
 func sampleArchive() throws -> RMDocArchive {
     try RMDocArchive(files: [
         RMDocFile(name: "\(documentID).content", data: Data("{\"formatVersion\":2}".utf8)),
@@ -36,25 +39,44 @@ func hostileArchiveOnDisk() throws -> URL {
         le16(UInt16(value >> 16))
     }
     le32(0x0403_4B50)
-    le16(10); le16(0); le16(0)
-    le16(0); le16(0x0021)
-    le32(0); le32(0); le32(0)
-    le16(UInt16(name.count)); le16(0)
+    le16(10)
+    le16(0)
+    le16(0)
+    le16(0)
+    le16(0x0021)
+    le32(0)
+    le32(0)
+    le32(0)
+    le16(UInt16(name.count))
+    le16(0)
     zip.append(name)
     let directoryOffset = UInt32(zip.count)
     le32(0x0201_4B50)
-    le16(20); le16(10); le16(0); le16(0)
-    le16(0); le16(0x0021)
-    le32(0); le32(0); le32(0)
+    le16(20)
+    le16(10)
+    le16(0)
+    le16(0)
+    le16(0)
+    le16(0x0021)
+    le32(0)
+    le32(0)
+    le32(0)
     le16(UInt16(name.count))
-    le16(0); le16(0); le16(0); le16(0)
+    le16(0)
+    le16(0)
+    le16(0)
+    le16(0)
     le32(0)
     le32(0)
     zip.append(name)
     let directorySize = UInt32(zip.count) - directoryOffset
     le32(0x0605_4B50)
-    le16(0); le16(0); le16(1); le16(1)
-    le32(directorySize); le32(directoryOffset)
+    le16(0)
+    le16(0)
+    le16(1)
+    le16(1)
+    le32(directorySize)
+    le32(directoryOffset)
     le16(0)
     let url = FileManager.default.temporaryDirectory
         .appending(path: "rmdoc-hostile-\(UUID().uuidString)")

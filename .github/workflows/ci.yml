@@ -23,11 +23,9 @@ on:
 permissions:
   contents: read
 
-# Actions are pinned to a major tag: patches and security fixes arrive without
-# a commit here, and a major bump — which is the one that can break a build —
-# still has to be made on purpose. A repository that wants the stricter form
-# pins the full commit SHA instead, and then needs something like Dependabot to
-# move it.
+# Actions are pinned to a full commit SHA, with the release it names beside
+# it: a tag can be moved, a commit cannot. Moving a pin is a commit, reviewed
+# like one. Checkout keeps no credentials, because no job pushes.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -38,7 +36,9 @@ jobs:
     name: Build and test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Use the newest Xcode on the runner
         run: Scripts/ci-select-xcode.sh
       - run: swift build --build-tests
@@ -52,7 +52,9 @@ jobs:
     # while `swift:6.3` is the image the port was verified in.
     container: swift:6.3
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # A non-root user, because the deflate tests compare against a real
       # temporary directory and root is never refused a write.
       - run: |
@@ -66,8 +68,10 @@ jobs:
     name: Build and test on Windows
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v7
-      - uses: compnerd/gha-setup-swift@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257 # main 2026-10-28, v0.5.1 + Windows UCRT and clang resource-dir fixes
         with:
           branch: swift-6.3.3-release
           tag: 6.3.3-RELEASE
@@ -78,26 +82,33 @@ jobs:
     name: SwiftLint
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # A release pinned by number rather than whatever Homebrew has today:
       # `--strict` below turns every new rule a new SwiftLint ships into a red
       # build, and a build that goes red without a commit is a build nobody
       # can bisect. Bumping the number is a commit, reviewed like one.
       - name: Install SwiftLint 0.65.1
         run: |
-          curl -sSL -o swiftlint.zip \
+          curl -fsSL -o swiftlint.zip \
             https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip
+          echo "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0  swiftlint.zip" | shasum -a 256 -c -
           unzip -q swiftlint.zip -d swiftlint-bin
       # `--strict` because the configuration beside it has no warnings left to
       # tolerate: every rule that fires on deliberate work is switched off by
       # name, with the measurement that justified it. A warning here is new.
       - run: swiftlint-bin/swiftlint lint --strict
+      - name: Check formatting with swift-format
+        run: swift format lint --strict -r --configuration .swift-format Sources Tests Package.swift
 
   framework:
     name: Build the xcframework
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Use the newest Xcode on the runner
         run: Scripts/ci-select-xcode.sh
       - run: brew install xcodegen

@@ -4,12 +4,12 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 The `.rmdoc` container: the file a reMarkable tablet and the reMarkable apps
-export and import a document as. Packing and unpacking, nothing else — what
-the files inside *mean* is the caller's business. It is **not sync v3** and
-shares nothing with it: no `docSchema`, no hashes, none of the cloud's code.
+export and import a document as. Packing and unpacking only; what the files
+inside mean is the caller's business. It is not sync v3 and shares nothing with
+it: no `docSchema`, no hashes, none of the cloud's code.
 
-A standalone package with no external package dependencies. The same
-container is available to C and other languages as
+A standalone package with no external package dependencies. The same container
+is available to C and other languages as
 **[rmdoc-lib](https://github.com/altessa-s/rmdoc-lib)**.
 
 Part of **[Slate Drive](https://slatedrive.app)**
@@ -18,11 +18,9 @@ shows a reMarkable library in Finder. Its sibling
 **[rmlines-swift](https://github.com/altessa-s/rmlines-swift)** reads and
 writes the `.rm` pages this container carries.
 
-## Why it exists
+## Format
 
-"Send to tablet" and export-with-ink both speak this container: a zip of the
-document's files in the same layout the device keeps, taken off a live
-export:
+The container is a zip of the document's files in the layout the device keeps:
 
 ```
    <uuid>.content
@@ -31,146 +29,129 @@ export:
    <uuid>/<page-uuid>.rm
 ```
 
-The zip's own table of contents is the list of files, and content addressing
-exists only in the cloud. Reusing the sync code for it is a trap — there is
-no index to write and no hashes to compute. So the container lives in a
-package of its own, below the product: bytes in, bytes out.
+The zip's own table of contents is the list of files. There is no index to
+write and no hash to compute; content addressing exists only in the cloud.
 
-## What it depends on
+## Dependencies
 
 The package builds on macOS, Linux and Windows with Swift 6.3. It uses
-Foundation and the system `Compression` framework where available. Platforms
+Foundation and the system `Compression` framework where available; platforms
 without `Compression` use vendored miniz 3.1.2
-([MIT license](Sources/CMiniz/LICENSE.txt)). No external package dependencies,
-not even a logger. An archive that will not open says so by throwing
-`RMDocError`, and what a host does about that is the host's business.
-
-That is what makes this package testable against bytes and nothing else, and
-what let it leave the application it was written in.
+([MIT license](Sources/CMiniz/LICENSE.txt)). There are no external package
+dependencies, not even a logger: an archive that will not open throws
+`RMDocError`.
 
 ## Design
 
-**Measured, not guessed.** The subset of zip implemented is the subset a
-live export actually is: one directory level, no zip64, no encryption;
-entries stored or deflated, read and written either way. ZIP64, encrypted
-entries and spanned archives are named refusals (`RMDocReadError`) rather
-than code with nothing to read: no export comes near four gigabytes, the
-writer never produces them, and `RMDocFile` could not hold such a payload
-anyway. Data descriptors are never written and are read only when they agree
-with the central directory. Any other compression method is a named refusal (`unsupportedCompression`,
-with the method), not a guess at unpacking it — a sample first, code second.
+**Subset of zip.** One directory level, no ZIP64, no encryption; entries stored
+or deflated, read and written either way. ZIP64, encrypted entries and spanned
+archives are refused with a named `RMDocReadError`: the writer never produces
+them and `RMDocFile` could not hold such a payload. Data descriptors are never
+written and are read only when they agree with the central directory. Any other
+compression method is refused as `unsupportedCompression`, with the method.
 The writer stores by default and deflates on request
-(`RMDocWriter.Compression`), and every export Slate Drive makes asks for
-deflate: the desktop app deflates, and a tablet handed a large stored
-container imports it and then dies of "Low memory" opening it, where the
-same bytes deflated open fine. Store stays the default so the fixture path
-and the byte-parity test keep their bytes.
+(`RMDocWriter.Compression`). Slate Drive asks for deflate on every export: a
+tablet handed a large stored container imports it and then runs out of memory
+opening it, where the same bytes deflated open fine.
 
-**Packing is deterministic.** A fixed timestamp (1980-01-01, the earliest
-DOS time can spell) and entries in the order given: one document packs into
-one sequence of bytes, and a test holds it to that.
+**Deterministic packing.** The timestamp is fixed at 1980-01-01, the earliest
+DOS time, and entries keep the order given: one document packs into one
+sequence of bytes.
 
-**Streaming stays inside the subset.** `RMDocWriter` learns a streamed
-file's checksum and length as the payload goes past and writes them back
-into its header — which is why its output is a file, not a pipe. The
-alternative, data descriptors after the payload, is a corner of zip no
-measured export uses; patching keeps what is written inside the subset, and
-stored entries come out byte-identical to `packed()`'s.
+**Streaming stays inside the subset.** `RMDocWriter` learns a streamed file's
+checksum and length as the payload goes past and writes them back into its
+header, so its output is a file, not a pipe. Stored entries come out
+byte-identical to `packed()`'s.
 
-**The reader trusts nothing.** Lengths and offsets come off the wire; every
-read is bounds-checked, every payload is verified against its checksum, and
-every name passes the same validation as a file built by hand — `../`,
-absolute paths, a third directory level, a backslash, a dot-prefixed
-component, a control character and a format character are refused before
-anything could be written anywhere — the last of those because `\u{202E}`
-renders `invoice<RLO>gpj.exe` as something a person reads as a picture and a
-filesystem opens as an executable. A name longer than the sixteen-bit field
-that carries it is refused for the same reason the oversized payload is:
-there is no honest way to write it down. A deflated entry's uncompressed length is a claim too: it
-is checked against what deflate can physically produce from the bytes the
-entry holds — 1032:1 at the very most — before a single byte is allocated
-for it, so a two-hundred-byte file cannot ask for four gigabytes.
+**The reader trusts nothing.** Lengths and offsets come off the wire; every read
+is bounds-checked and every payload is verified against its checksum. Every name
+passes the same validation as a file built by hand. Refused: `../`, absolute
+paths, a drive-qualified name (`C:`), a third directory level, a backslash, a
+dot-prefixed component, a control character and a format character. The last is
+refused because `\u{202E}` renders `invoice<RLO>gpj.exe` as a picture while a
+filesystem opens an executable. A name longer than the sixteen-bit field that
+carries it is refused.
+
+A deflated entry's uncompressed length is checked against what deflate can
+physically produce from the entry's bytes (1032:1 at most) before anything is
+allocated for it.
 
 The central directory is read whole before anything is inflated, and every
-record in it is held to the file and to the rest: the local header must
-restate the directory's name, method, checksum and sizes (or defer them to a
-data descriptor that does); no payload may run past the file or into the
-directory; no two entries may share bytes — the overlapping-entry bomb, where
-a few kilobytes become petabytes without one record looking unusual — and the
-directory must hold exactly the records its end record counts. A hostile or
-duplicate name anywhere refuses the archive, whether or not its entry was
-going to be read.
+record is held to the file and to the rest:
+
+- the local header must restate the directory's name, method, checksum and sizes,
+  or defer them to a data descriptor that does;
+- no payload may run past the file or into the directory;
+- no two entries may share bytes (the overlapping-entry bomb);
+- the directory must hold exactly the records its end record counts.
+
+A hostile or duplicate name anywhere refuses the archive, whether or not its
+entry was going to be read.
 
 **Limits are the caller's.** `RMDocReadLimits` caps the entry count, each
-entry's declared size and the total a read may declare, each entry's
-compressed size and the compressed total, and the ratio of declared to
-compressed size. They are weighed over every entry a read will inflate, all
-together and before the first of them is — so a refusal costs a walk of the
-directory, never half a pass. The directory's own limits are the exception:
-the entry count, the directory's size as the end record declares it, and the
-length of each name bound the directory walk itself, so they hold over the
-whole archive, whatever a read goes on to choose, and over a listing too. The
+entry's declared size and the total a read may declare, each entry's compressed
+size and the compressed total, and the ratio of declared to compressed size.
+They are weighed over every entry a read will inflate, together and before the
+first of them is inflated, so a refusal costs a walk of the directory.
+
+The directory's own limits are the entry count, the directory's size as the end
+record declares it, and the length of each name. They bound the directory walk
+itself, so they hold over the whole archive and over a listing too. The
 directory's size is weighed before the first record is read and each name's
-length before the name is decoded, so a directory of a few thousand
-65 535-byte names costs nothing to refuse. The size ceilings default to the
-format's own (65 535 entries, four gigabytes an entry, a directory as large
-as the file, 65 535-byte names), because what is too much is the host's to
-say; the ratio ceiling defaults to 200:1 for entries over a megabyte, because
-nothing a tablet exports comes near it and a deflate bomb always does.
-`RMDocReadLimits.format` restores deflate's physical 1032:1 for every entry.
+length before the name is decoded.
 
-For somebody else's file, set the directory's two limits: 16 MiB of
-directory is 256 bytes a record at the format's 65 535 entries, and a
-tablet's names are UUID paths under a hundred bytes — the full 65 535 entries
-at such names list in under 9 MiB — and 1 024-byte names are `PATH_MAX` on
-the platforms this package runs on, past which a name cannot be unpacked
-anyway. A host on a tighter budget can go lower; 4 MiB still holds some
-30 000 tablet-shaped entries.
+The size ceilings default to the format's own (65 535 entries, four gigabytes
+an entry, a directory as large as the file, 65 535-byte names). The ratio
+ceiling defaults to 200:1 for entries over a megabyte. `RMDocReadLimits.format`
+restores deflate's physical 1032:1 for every entry.
 
-**Inflation never runs ahead of the stream.** A deflated payload is inflated
-in place, out of the (mapped) archive's own bytes, and never copied; the
-compressed budget is what bounds the time a stream that declares nothing —
-gigabytes of empty deflate blocks are valid — can take. The declared size is not
-allocated up front: the output starts small and doubles only as the decoder
-fills it, never past the declared length, and once that length is reached the
-decoder is offered one spare byte — enough to tell "ended here" from "had
-more to say" without producing the more. An entry that inflates to any other
+For somebody else's file, set the directory's two limits. 16 MiB of directory
+is 256 bytes a record at 65 535 entries; a tablet's names are UUID paths under a
+hundred bytes, so 65 535 entries list in under 9 MiB. 1 024-byte names are
+`PATH_MAX` on the supported platforms, past which a name cannot be unpacked. On
+a tighter budget, 4 MiB still holds some 30 000 tablet-shaped entries.
+
+**Inflation never runs ahead of the stream.** A deflated payload is inflated in
+place from the (mapped) archive's own bytes, never copied. The compressed budget
+bounds the time a stream that declares nothing can take (gigabytes of empty
+deflate blocks are valid). The declared size is not allocated up front: the
+output starts small and doubles as the decoder fills it, never past the declared
+length. Once that length is reached the decoder is offered one spare byte, enough
+to tell "ended here" from "had more to say". An entry that inflates to any other
 length, or to bytes that fail its checksum, is refused.
 
 **Choose before inflating.** `RMDocArchive.entries(in:)` lists the directory
-— name, method, compressed and declared size, checksum — without inflating
-anything, and `forEachFile(unpacking:limits:where:_:)` asks about every entry
-before it inflates any: what the caller declines is never inflated, never
-checksummed and never weighed against the size limits.
+(name, method, compressed and declared size, checksum) without inflating
+anything. `forEachFile(unpacking:limits:where:_:)` asks about every entry before
+it inflates any; what the caller declines is never inflated, never checksummed
+and never weighed against the size limits.
 
-**Its own CRC-32.** The zip flavour: IEEE polynomial, reflected. Not the
-CRC-32C the cloud's blob storage demands — same name, different polynomial —
-so each implementation lives beside its own format.
+**CRC-32.** The zip flavour: IEEE polynomial, reflected. It is not the CRC-32C
+the cloud's blob storage uses.
 
 ## Types
 
 | Type | What it is |
 |---|---|
-| `RMDocFile` | One file, named the way the device lays it out. The name is validated on construction; `documentID` answers which document it belongs to — the folder for a page file, the stem for a root file. |
-| `RMDocArchive` | The container in memory: files in packing order. `init(files:)` starts an export, `init(unpacking:)` reads an import, `packed()` is the bytes to write as `<name>.rmdoc`, `documentIDs` the documents inside in order of first appearance — a folder sent whole arrives as several. |
-| `RMDocWriter` | The container onto disk as it is gathered: entries as bytes or streamed files, stored or deflated — per entry too, for an EPUB's `mimetype` that must be stored whatever the rest does — headers patched once a payload's checksum is known. Its `.package` layout takes any relative name a zip specification lays out — nested, dotted — with the zip-slip guard alone, for the EPUB and Word writers that borrow it. |
-| `RMDocEntry` | One entry as the central directory describes it — name, method, compressed and declared size, checksum — before anything is inflated. What a selective read chooses by. |
+| `RMDocFile` | One file, named the way the device lays it out. The name is validated on construction; `documentID` answers which document it belongs to: the folder for a page file, the stem for a root file. |
+| `RMDocArchive` | The container in memory: files in packing order. `init(files:)` starts an export, `init(unpacking:)` reads an import, `packed()` is the bytes to write as `<name>.rmdoc`, `documentIDs` the documents inside in order of first appearance (a folder sent whole arrives as several). |
+| `RMDocWriter` | The container onto disk as it is gathered: entries as bytes or streamed files, stored or deflated, per entry too (an EPUB's `mimetype` must be stored whatever the rest does). Headers are patched once a payload's checksum is known. Its `.package` layout takes any relative name a zip specification lays out, nested or dotted, with only the zip-slip guard, for the EPUB and Word writers that borrow it. |
+| `RMDocEntry` | One entry as the central directory describes it (name, method, compressed and declared size, checksum) before anything is inflated. What a selective read chooses by. |
 | `RMDocReadLimits` | What one read may take: entry count, the central directory's size, each name's length, each entry's declared and compressed size, the read's declared and compressed totals, the compression ratio past a threshold. `.default` and `.format` are the two presets. |
-| `RMDocError` | One vocabulary for both directions, and the cases name the file at fault. |
-| `RMDocReadError` | What a read declines for what it asks rather than for lying: a limit exceeded (`directoryTooLarge` and `nameTooLong` since 0.11.1), ZIP64, an encrypted entry, a spanned archive. Apart from `RMDocError` so that adding it broke no consumer's exhaustive `switch`, and not frozen. Give every `switch` over it an `@unknown default`: against the binary framework a later case then reaches that branch instead of breaking the client, but a source build without library evolution accepts an exhaustive `switch` without one — which stops compiling when a case is added. |
+| `RMDocError` | One vocabulary for both directions; the cases name the file at fault. |
+| `RMDocReadError` | What a read declines for what it asks rather than for lying: a limit exceeded, ZIP64, an encrypted entry, a spanned archive. It is separate from `RMDocError` and not frozen. Give every `switch` over it an `@unknown default`: against the binary framework a later case then reaches that branch instead of breaking the client, but a source build without library evolution accepts an exhaustive `switch` without one, which stops compiling when a case is added. |
 
 Reading has the same two shapes as writing: `RMDocArchive(unpacking:)` for a
 container small enough to hold, `RMDocArchive.forEachFile(unpacking:)` for one
-that is not — it maps the file and hands over each entry as it is verified,
-so the peak is one payload rather than all of them. Both take
-`limits:`, and `forEachFile` takes `where:` to choose entries from the
-directory before any is inflated. Both read from a `URL` or from `Data` the
-caller already holds — a mapping it made itself, say — and from `Data` a
-deflated payload is inflated in place, exactly as from a mapping this package
-makes: a host can list, vet and read through one mapping, with no second
-open of the path between them. A mapping is not a snapshot: the file must stay
-unchanged while it is listed and read, and a host that cannot promise that
-reads from a copy.
+that is not. The latter maps the file and hands over each entry as it is
+verified, so the peak is one payload rather than all of them. Both take
+`limits:`, and `forEachFile` takes `where:` to choose entries from the directory
+before any is inflated. Both read from a `URL` or from `Data` the caller already
+holds, and from `Data` a deflated payload is inflated in place, exactly as from
+a mapping this package makes. A host can list, vet and read through one mapping,
+with no second open of the path between them. A mapping is not a snapshot: the
+file must stay unchanged while it is listed and read, or the host reads from a
+copy.
 
 ## Using this package
 
@@ -178,7 +159,7 @@ reads from a copy.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/altessa-s/rmdoc-swift.git", from: "1.0.0"),
+    .package(url: "https://github.com/altessa-s/rmdoc-swift.git", from: "1.0.3"),
     // or, beside a checkout: .package(path: "../rmdoc-swift")
 ],
 targets: [
@@ -191,12 +172,10 @@ targets: [
 ]
 ```
 
-**As a binary** — what Slate Drive does, and Apple platforms only: an
-`.xcframework` is an Apple bundle, so a Linux or Windows consumer takes the
-source dependency above. `Scripts/build-xcframework.sh` produces
-`RMDoc.xcframework`, and every release attaches one, so the consumer names it
-as a binary target — by path, or by the `url` and `checksum` the release notes
-spell out:
+**As a binary** (Apple platforms only; Linux and Windows consumers use the
+source dependency above). `Scripts/build-xcframework.sh` produces
+`RMDoc.xcframework`, and every release attaches one. Name it as a binary target
+by path, or by the `url` and `checksum` the release notes give:
 
 ```swift
 targets: [
@@ -208,10 +187,9 @@ A binary module carries no testability, so a consumer's tests see the public
 API only. A test that needs the inside of the reader or the writer belongs in
 this repository.
 
-The framework is dynamic, because Xcode embeds a package's binary framework
-into the application bundle whatever it holds: it refuses a static one for
-want of an `Info.plist`, and dynamic means one copy of the codec in a process
-— an app and its extensions share it through the bundle's `Frameworks`.
+The framework is dynamic: Xcode refuses a static binary framework for want of
+an `Info.plist`, and a dynamic one means a single copy of the codec in a
+process, shared by an app and its extensions through the bundle's `Frameworks`.
 
 Unpacking and packing:
 
@@ -262,26 +240,24 @@ try writer.finish()
 swift test
 ```
 
-`RMDocTests` came out of the application with the sources: the round trip
-stored and deflated, determinism, byte parity between the writer and
-`packed()`, both layouts, and a refusal for every way an archive can lie
-about itself — a hostile name, a flipped byte, a method we do not read, and
-a deflated entry claiming more than deflate could have produced. Beside them,
-hand-built archives tell one lie at a time — a local header that disagrees
-with the directory, a data descriptor that does, entries that share bytes,
-ZIP64, encryption, spanning, every truncation and every single flipped byte —
-and a real deflate bomb, generated in the test, is refused on its ratio before
-anything is inflated. Selective reads are counted, not inferred: a skipped
-entry is shown never to reach the inflater. The bytes are synthetic, and what
-they cannot say is whether the tablet accepts a packed archive — only the
-tablet can, the same way it is the judge of a rendering.
+`RMDocTests` covers:
 
-One gap is known: no container exported by the tablet or the official apps
-is checked in. Every archive the tests read is built by this package's own
-writer or field by field in the test, so the reader is held to the zip
-format as specified rather than to a captured export. A real export is
-somebody's document; one is worth adding only when a blank, redistributable
-sample can be made.
+- the round trip, stored and deflated, determinism, byte parity between the
+  writer and `packed()`, and both layouts;
+- a refusal for every way an archive can lie about itself: a hostile name, a
+  flipped byte, an unsupported method, a deflated entry claiming more than
+  deflate could produce;
+- hand-built archives that tell one lie at a time: a local header that
+  disagrees with the directory, a data descriptor that does, entries that share
+  bytes, ZIP64, encryption, spanning, every truncation and every single flipped
+  byte;
+- a generated deflate bomb, refused on its ratio before anything is inflated;
+- selective reads: a skipped entry is shown never to reach the inflater.
+
+The test bytes are synthetic. No container exported by the tablet or the
+official apps is checked in, so the reader is held to the zip format as
+specified rather than to a captured export, and the tests cannot say whether the
+tablet accepts a packed archive.
 
 ## Building the framework
 
@@ -290,8 +266,8 @@ Scripts/build-xcframework.sh                              # -> build/RMDoc.xcfra
 ```
 
 `Package.swift` is the real project; `project.yml` beside it declares the same
-sources once more as a framework target, because SwiftPM cannot produce a
-framework — archiving its library product leaves a bare `.o`. The script
+sources as a framework target, because archiving a SwiftPM library product
+leaves a bare `.o`. The script
 generates that project with XcodeGen, archives it for macOS (arm64 and
 x86_64), iOS (arm64) and the iOS Simulator (arm64 and x86_64), checks that
 each is a dynamic framework with every slice it should have, and wraps them.
@@ -307,15 +283,13 @@ git tag 1.2.0
 git push origin 1.2.0
 ```
 
-The tag runs the tests first — a release is the one artefact nobody re-reads,
-it is linked — then builds the framework, zips it with `ditto` (an
-`.xcframework` is a bundle of symlinks, and a plain `zip` unpacks into
-something Xcode declines), and publishes it with the lines a consumer pastes.
-The checksum is computed in the same step from the very bytes that are
-uploaded.
+The tag runs the tests, builds the framework, zips it with `ditto` (a plain
+`zip` mangles the symlinks in an `.xcframework`), and publishes it with the
+lines a consumer pastes. The checksum is computed in the same step from the
+bytes that are uploaded.
 
 The tag is also the version the framework declares. `project.yml` carries
-0.0.0, which says only "not a release"; to reproduce a release build locally:
+0.0.0, meaning "not a release". To reproduce a release build locally:
 
 ```sh
 RMDOC_VERSION=1.2.0 Scripts/build-xcframework.sh
