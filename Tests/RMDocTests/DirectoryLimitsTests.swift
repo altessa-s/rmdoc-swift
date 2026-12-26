@@ -9,7 +9,7 @@ import Testing
 
 /// What the end record of `zip` says the central directory spans.
 private func declaredDirectorySize(_ zip: Data) throws -> Int {
-    let bytes = ZipReader.Bytes(data: zip)
+    let bytes = ZipFields(data: zip)
     return try bytes.u32(zip.count - 22 + 12)
 }
 
@@ -74,7 +74,7 @@ struct DirectoryLimitsTests {
         // The end record's directory size, raised past the file.
         let field = zip.count - 22 + 12
         zip.replaceSubrange(field..<field + 4, with: [0xF0, 0xFF, 0xFF, 0x0F])
-        #expect(throws: RMDocError.malformedArchive("central directory outside the file")) {
+        #expect(throws: RMDocError.malformedArchive("central directory outside file")) {
             _ = try RMDocArchive.entries(in: zip, limits: RMDocReadLimits(maximumDirectorySize: 1))
         }
     }
@@ -195,9 +195,9 @@ struct DirectoryLimitsTests {
     @Test("The directory's limits are opt-in: both presets keep 0.11.0's, the format's own")
     func presetsAndInitialisers() {
         #expect(RMDocReadLimits.default.maximumDirectorySize == .max)
-        #expect(RMDocReadLimits.default.maximumNameLength == NameRule.maximumLength)
+        #expect(RMDocReadLimits.default.maximumNameLength == 0xFFFF)
         #expect(RMDocReadLimits.format.maximumDirectorySize == .max)
-        #expect(RMDocReadLimits.format.maximumNameLength == NameRule.maximumLength)
+        #expect(RMDocReadLimits.format.maximumNameLength == 0xFFFF)
         // A call that names none of them takes the defaults.
         let older = RMDocReadLimits(maximumEntrySize: 1)
         #expect(older.maximumDirectorySize == RMDocReadLimits.default.maximumDirectorySize)
@@ -206,7 +206,7 @@ struct DirectoryLimitsTests {
         // Every other limit of `.format` is what it was.
         #expect(RMDocReadLimits.format.maximumEntryCount == 0xFFFF)
         #expect(RMDocReadLimits.format.maximumEntrySize == 0xFFFF_FFFF)
-        #expect(RMDocReadLimits.format.maximumCompressionRatio == Deflate.maximumRatio)
+        #expect(RMDocReadLimits.format.maximumCompressionRatio == 1032)
     }
 }
 

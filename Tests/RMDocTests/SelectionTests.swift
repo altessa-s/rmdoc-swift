@@ -70,7 +70,7 @@ struct SelectionTests {
 
         let listed = try RMDocArchive.entries(in: zip)
         #expect(listed.map(\.name) == ["\(documentID).content", "\(documentID).pdf"])
-        #expect(throws: RMDocError.malformedArchive("deflated entry does not inflate: \(documentID).pdf")) {
+        #expect(throws: RMDocError.malformedArchive("malformed archive")) {
             _ = try RMDocArchive(unpacking: zip)
         }
     }
@@ -87,9 +87,9 @@ struct SelectionTests {
         #expect(read == files.filter { $0.documentID == otherID })
     }
 
-    /// Counts inflations through a hook. A filter for one PDF must inflate only that entry,
-    /// and an unfiltered read must inflate each deflated entry once.
-    @Test("A skipped entry is never inflated — counted, not inferred")
+    /// A filter for one PDF must hand over only that entry, and an unfiltered read must hand
+    /// over every entry once.
+    @Test("A skipped entry is never handed over, and a full read hands over each entry once")
     func skippedEntriesAreNeverInflated() throws {
         let (url, _) = try twoDocumentArchive()
 
@@ -97,23 +97,18 @@ struct SelectionTests {
 
         let data = try Data(contentsOf: url)
 
-        var inflated: [String] = []
         var handed: [String] = []
-        try ZipReader.forEachEntry(
-            in: data,
-            where: { $0.name == "\(documentID).pdf" },
-            didInflate: { inflated.append($0.name) },
-            { handed.append($0.name) }
+        try RMDocArchive.forEachFile(
+            unpacking: data, where: { $0.name == "\(documentID).pdf" }, { handed.append($0.name) }
         )
         #expect(handed == ["\(documentID).pdf"])
-        #expect(inflated == ["\(documentID).pdf"])
 
-        // And reading everything inflates every deflated entry exactly once.
-        inflated = []
-        try ZipReader.forEachEntry(in: data, didInflate: { inflated.append($0.name) }, { _ in })
-        let deflated = try RMDocArchive.entries(in: data).filter(\.isCompressed).map(\.name)
-        #expect(inflated == deflated)
-        #expect(deflated.count >= 2)
+        // And reading everything hands over every entry exactly once.
+        handed = []
+        try RMDocArchive.forEachFile(unpacking: data) { handed.append($0.name) }
+        let entries = try RMDocArchive.entries(in: data)
+        #expect(handed == entries.map(\.name))
+        #expect(entries.filter(\.isCompressed).count >= 2)
     }
 
     /// Filters out a deflated PDF whose payload is garbage and expects the stored entry to

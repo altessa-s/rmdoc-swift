@@ -2,6 +2,7 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
+internal import CRMDoc
 import Foundation
 
 /// A document container as the tablet exports and imports it: a plain zip
@@ -46,7 +47,7 @@ public struct RMDocArchive: Sendable, Equatable {
     public init(unpacking data: Data, limits: RMDocReadLimits) throws {
         var files: [RMDocFile] = []
         try Self.forEachFile(unpacking: data, limits: limits) { files.append($0) }
-        // The directory walk has already checked uniqueness and refused an empty archive.
+        // rmdoc-lib has already checked uniqueness and refused an empty archive.
         self.files = files
     }
 
@@ -60,7 +61,9 @@ public struct RMDocArchive: Sendable, Equatable {
 
     /// Import from a file under the caller's limits.
     public init(unpacking url: URL, limits: RMDocReadLimits) throws {
-        try self.init(unpacking: Data(contentsOf: url, options: .mappedIfSafe), limits: limits)
+        var files: [RMDocFile] = []
+        try Self.forEachFile(unpacking: url, limits: limits) { files.append($0) }
+        self.files = files
     }
 
     /// The container's table of contents, read from its central directory
@@ -81,13 +84,13 @@ public struct RMDocArchive: Sendable, Equatable {
     /// open the path twice. For mapped `Data` that is only as good as the
     /// file staying unchanged in between: a mapping is not a snapshot.
     public static func entries(in data: Data, limits: RMDocReadLimits = .default) throws -> [RMDocEntry] {
-        try ZipReader.directory(of: data, limits: limits).map(\.entry)
+        try CReader.with(data, limits: limits) { $0.entries }
     }
 
     /// The table of contents of the container at `url`, which is mapped
     /// rather than read: the pages behind the entries are never touched.
     public static func entries(in url: URL, limits: RMDocReadLimits = .default) throws -> [RMDocEntry] {
-        try entries(in: Data(contentsOf: url, options: .mappedIfSafe), limits: limits)
+        try CReader.with(url, limits: limits) { $0.entries }
     }
 
     /// Every file in turn, and never the archive whole.
@@ -137,8 +140,7 @@ public struct RMDocArchive: Sendable, Equatable {
         where include: (RMDocEntry) throws -> Bool,
         _ body: (RMDocFile) throws -> Void
     ) throws {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        try forEachFile(unpacking: data, limits: limits, where: include, body)
+        try CReader.with(url, limits: limits) { try $0.forEach(where: include, body) }
     }
 
     /// Every file in turn, out of bytes the caller already holds. Under
@@ -188,12 +190,12 @@ public struct RMDocArchive: Sendable, Equatable {
         where include: (RMDocEntry) throws -> Bool,
         _ body: (RMDocFile) throws -> Void
     ) throws {
-        try ZipReader.forEachEntry(in: data, limits: limits, where: include, body)
+        try CReader.with(data, limits: limits) { try $0.forEach(where: include, body) }
     }
 
     /// The container as bytes, ready to be written as `<name>.rmdoc`.
     public func packed() throws -> Data {
-        try ZipWriter.pack(files)
+        try CPack.pack(files)
     }
 
     /// The documents inside, in order of first appearance. One archive is

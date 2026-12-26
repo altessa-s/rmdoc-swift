@@ -1,0 +1,4 @@
+module CRMDoc {
+    header "CRMDoc.h"
+    export *
+}

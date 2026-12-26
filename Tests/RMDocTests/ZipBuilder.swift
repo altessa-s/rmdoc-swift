@@ -198,3 +198,27 @@ extension Data {
 func temporaryArchive(_ label: String) -> URL {
     FileManager.default.temporaryDirectory.appending(path: "rmdoc-\(label)-\(UUID().uuidString)")
 }
+
+/// Little-endian fields read out of a zip, for tests that check what was written.
+struct ZipFields {
+    /// The archive bytes.
+    let data: Data
+
+    /// The 16-bit field at `offset`.
+    func u16(_ offset: Int) throws -> Int {
+        try Int(field(offset, count: 2))
+    }
+
+    /// The 32-bit field at `offset`.
+    func u32(_ offset: Int) throws -> Int {
+        try Int(field(offset, count: 4))
+    }
+
+    /// The little-endian value of `count` bytes at `offset`, refusing a field past the end.
+    private func field(_ offset: Int, count: Int) throws -> UInt32 {
+        guard offset >= 0, offset + count <= data.count else { throw RMDocError.notAnArchive }
+
+        let start = data.startIndex + offset
+        return (0..<count).reduce(0) { $0 | UInt32(data[start + $1]) << ($1 * 8) }
+    }
+}

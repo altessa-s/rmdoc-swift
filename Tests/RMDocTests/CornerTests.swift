@@ -115,9 +115,7 @@ struct CornerTests {
             localOnly.trailer = descriptor
 
             for lie in [directoryOnly, localOnly] {
-                #expect(
-                    throws: RMDocError.malformedArchive("local header disagrees with the directory: \(contentName)")
-                ) {
+                #expect(throws: RMDocError.malformedArchive("local flags or compression disagree")) {
                     _ = try RMDocArchive.entries(in: ZipBuilder([lie]).build())
                 }
             }
@@ -163,7 +161,7 @@ struct CornerTests {
         extra.le16(0)
         var entry = ZipBuilder.Entry.stored(contentName, Data("{}".utf8))
         entry.localExtra = extra
-        #expect(throws: RMDocError.malformedArchive("extra field runs past its record")) {
+        #expect(throws: RMDocError.malformedArchive("invalid local extra field")) {
             _ = try RMDocArchive.entries(in: ZipBuilder([entry]).build())
         }
     }

@@ -8,9 +8,10 @@ export and import a document as. Packing and unpacking only; what the files
 inside mean is the caller's business. It is not sync v3 and shares nothing with
 it: no `docSchema`, no hashes, none of the cloud's code.
 
-A standalone package with no external package dependencies. The same container
-is available to C and other languages as
-**[rmdoc-lib](https://github.com/altessa-s/rmdoc-lib)**.
+A Swift binding to **[rmdoc-lib](https://github.com/altessa-s/rmdoc-lib)**,
+the portable C23 library that reads and writes the container. The Swift types
+and errors are this package's; the ZIP reading, writing and checks are
+rmdoc-lib's.
 
 Part of **[Slate Drive](https://slatedrive.app)**
 ([repository](https://github.com/altessa-s/slatedrive)), the macOS app that
@@ -34,12 +35,25 @@ write and no hash to compute; content addressing exists only in the cloud.
 
 ## Dependencies
 
-The package builds on macOS, Linux and Windows with Swift 6.3. It uses
-Foundation and the system `Compression` framework where available; platforms
-without `Compression` use vendored miniz 3.1.2
-([MIT license](Sources/CMiniz/LICENSE.txt)). There are no external package
-dependencies, not even a logger: an archive that will not open throws
-`RMDocError`.
+The package builds on macOS, Linux and Windows with Swift 6.3. It compiles
+rmdoc-lib v1.2.1 from `Sources/CRMDoc`
+([MIT license](Sources/CRMDoc/LICENSE)), which deflates and inflates with its
+own copy of miniz under private names
+([third-party notices](Sources/CRMDoc/THIRD-PARTY.md)). There are no external
+package dependencies, not even a logger: an archive that will not open throws
+`RMDocError`, and a failure of the file system or of memory throws a
+`POSIXError` (on Windows, an `NSError` in `NSWin32ErrorDomain` for the file
+system). Before the binding, a file that would not open threw Foundation's
+`CocoaError`. The tests deflate the archives they build by hand with the
+system `Compression` framework, or with miniz 3.1.2 from `Sources/CMiniz` where
+there is none; the library does not link it.
+
+`Scripts/update-clib.sh <rmdoc-lib checkout> [ref]` replaces `Sources/CRMDoc`
+with a tagged revision of rmdoc-lib and records it in `VERSION` and `COMMIT`.
+Run it on macOS.
+
+The messages of `RMDocError.malformedArchive` are rmdoc-lib's, and they do not
+name the entry.
 
 ## Design
 
@@ -252,7 +266,7 @@ swift test
   bytes, ZIP64, encryption, spanning, every truncation and every single flipped
   byte;
 - a generated deflate bomb, refused on its ratio before anything is inflated;
-- selective reads: a skipped entry is shown never to reach the inflater.
+- selective reads: a skipped entry is never handed over.
 
 The test bytes are synthetic. No container exported by the tablet or the
 official apps is checked in, so the reader is held to the zip format as

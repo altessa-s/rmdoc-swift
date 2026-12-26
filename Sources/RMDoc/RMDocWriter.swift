@@ -2,6 +2,7 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
+internal import CRMDoc
 import Foundation
 
 /// The container onto disk as it is gathered, instead of in memory twice.
@@ -28,8 +29,8 @@ import Foundation
 /// has started to go out closes the writer and deletes the output, because
 /// what is on disk by then is a header with no honest payload behind it.
 /// That includes a stream added with `add(name:contentsOf:)` that turns out
-/// too large while it is copied: its local header has already gone out. Not `Sendable` on
-/// purpose: one writer, one file, one caller.
+/// too large while it is copied: its local header has already gone out.
+/// Not `Sendable` on purpose: one writer, one file, one caller.
 ///
 /// `finish()` is not optional. A writer dropped without it leaves an
 /// unfinished archive on disk: the file ends after the last payload with
@@ -74,46 +75,29 @@ public final class RMDocWriter {
         case package
     }
 
-    /// The file the archive streams into.
-    private let handle: FileHandle
+    /// The rmdoc-lib writer, until it is closed.
+    private var writer: OpaquePointer?
     /// Where the output lives, so a failed entry can delete it.
     private let url: URL
-    /// The method used for entries that do not name their own.
-    private let compression: Compression
-    /// The name layout the writer enforces.
-    private let layout: Layout
-    /// The central directory records gathered so far.
-    private var records: [ZipWriter.Record] = []
-    /// The names already written, to refuse duplicates.
-    private var names: Set<String> = []
-    /// The bytes the central directory will occupy.
-    private var directorySize: UInt64 = 0
-    /// How many bytes have been written to the file.
-    private var offset: UInt64 = 0
-    /// Whether `finish()` has already closed the archive.
-    private var finished = false
 
     /// Opens — and truncates — the file the archive will stream into.
     public init(to url: URL, compression: Compression = .store, layout: Layout = .device) throws {
-        guard url.isFileURL else { throw CocoaError(.fileWriteUnsupportedScheme, userInfo: [NSURLErrorKey: url]) }
-
-        let created = FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil)
-        handle = try FileHandle(forWritingTo: url)
-
-        // Replacing a file can fail in a read-only directory even when the file itself is writable.
-        if !created {
-            try handle.truncate(atOffset: 0)
+        var error = emptyError()
+        var writer: OpaquePointer?
+        let status = try withPath(url, unsupported: .fileWriteUnsupportedScheme) { path in
+            rmd_writer_open(path, compression.rmd, layout.rmd, &writer, &error)
         }
 
+        guard status == RMD_OK, let writer else { throw CFailure(error).swiftError }
+
+        self.writer = writer
         self.url = url
-        self.compression = compression
-        self.layout = layout
     }
 
     /// Closes the handle and nothing more. An archive dropped before
     /// `finish()` stays on disk unfinished, as the type's comment says.
     deinit {
-        try? handle.close()
+        rmd_writer_close(writer)
     }
 
     /// An entry whose bytes are already in memory. `compression`
@@ -121,42 +105,16 @@ public final class RMDocWriter {
     /// wants its `mimetype` stored whatever the rest of the container
     /// does.
     public func add(name: String, data: Data, compression perEntry: Compression? = nil) throws {
-        try validate(name)
-
-        guard data.count <= 0xFFFF_FFFF else {
-            throw RMDocError.fileTooLarge(name: name)
-        }
-
-        let nameData = Data(name.utf8)
-        let crc = CRC32.checksum(data)
-        let size = UInt32(data.count)
-        var payload = data
-        var method: UInt16 = 0
-
-        if (perEntry ?? compression) == .deflate {
-            let squeezed = Deflate.compress(data)
-
-            // A payload the squeeze made bigger goes in stored: smaller
-            // file, and every entry still honest about its method.
-            if squeezed.count < data.count {
-                payload = squeezed
-                method = 8
+        let writer = try open()
+        var error = emptyError()
+        let status = withCString(name) { text in
+            withBytes(data) { bytes in
+                rmd_writer_add(
+                    writer, rmd_file(name: text, data: bytes), perEntry?.rmd ?? RMD_DEFAULT_COMPRESSION, &error)
             }
         }
 
-        try writeEntry(name: name, payloadSize: UInt64(payload.count)) {
-            let headerOffset = UInt32(offset)
-            try append(
-                ZipWriter.localHeader(
-                    name: nameData, crc: crc,
-                    compressedSize: UInt32(payload.count), uncompressedSize: size, method: method
-                ))
-            try append(payload)
-            return .init(
-                name: nameData, crc: crc, size: size,
-                compressedSize: UInt32(payload.count), method: method, offset: headerOffset
-            )
-        }
+        try check(status, error, name: name)
     }
 
     /// An entry streamed out of a file, a chunk at a time. Streams stay
@@ -164,112 +122,86 @@ public final class RMDocWriter {
     /// for a store header, and a compressed length is unknowable before
     /// the payload has gone past.
     public func add(name: String, contentsOf source: URL) throws {
-        try validate(name)
-
-        guard source.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme, userInfo: [NSURLErrorKey: source]) }
-
-        let nameData = Data(name.utf8)
-        let reader = try FileHandle(forReadingFrom: source)
-
-        defer { try? reader.close() }
-
-        try writeEntry(name: name, payloadSize: 0) {
-            let headerOffset = UInt32(offset)
-            // Zeros where the checksum and the length go: they are known only
-            // once the payload has streamed past, and are patched in below.
-            try append(ZipWriter.localHeader(name: nameData, crc: 0, size: 0))
-
-            var crc = CRC32.start
-            var size: UInt64 = 0
-
-            while let chunk = try reader.read(upToCount: 1 << 20), !chunk.isEmpty {
-                crc = CRC32.adding(chunk, to: crc)
-                size += UInt64(chunk.count)
-
-                guard size <= 0xFFFF_FFFF else {
-                    throw RMDocError.fileTooLarge(name: name)
-                }
-
-                try Self.checkSize(
-                    body: offset + UInt64(chunk.count), directory: directorySize + 46 + UInt64(nameData.count))
-                try append(chunk)
-            }
-
-            let checksum = CRC32.finished(crc)
-            try handle.seek(toOffset: UInt64(headerOffset) + UInt64(ZipWriter.patchOffset))
-            try handle.write(contentsOf: ZipWriter.patch(crc: checksum, size: UInt32(size)))
-            try handle.seek(toOffset: offset)
-            return .init(
-                name: nameData, crc: checksum, size: UInt32(size),
-                compressedSize: UInt32(size), method: 0, offset: headerOffset
-            )
+        let writer = try open()
+        var error = emptyError()
+        let status = try withPath(source, unsupported: .fileReadUnsupportedScheme) { path in
+            withCString(name) { rmd_writer_add_file(writer, $0, path, &error) }
         }
+
+        try check(status, error, name: name)
     }
 
     /// The central directory and the end record, and the file is closed.
     public func finish() throws {
-        guard !finished else { throw RMDocError.archiveFinished }
-        guard !records.isEmpty else { throw RMDocError.emptyArchive }
+        let writer = try open()
+        var error = emptyError()
 
-        let directoryOffset = UInt32(offset)
-        // Set before the writes, not after. The guards above are refusals a
-        // caller can still act on; past this point a throw leaves a file no
-        // second `finish()` could rescue, and the precondition must catch
-        // that call rather than let it append a second directory.
-        finished = true
-        try handle.write(contentsOf: ZipWriter.closing(records: records, directoryOffset: directoryOffset))
-        try handle.close()
-    }
+        guard rmd_writer_finish(writer, &error) == RMD_OK else {
+            // An empty writer is refused before anything is written, and stays open.
+            if error.code != RMD_ERR_EMPTY_ARCHIVE { close() }
 
-    /// One name, once, and only the layout's kind — the same refusals an
-    /// `RMDocFile` makes, so an entry cannot dodge them by arriving as a
-    /// file.
-    private func validate(_ name: String) throws {
-        guard !finished else { throw RMDocError.archiveFinished }
-
-        switch layout {
-        case .device: try NameRule.device(name)
-        case .package: try NameRule.package(name)
+            throw CFailure(error).swiftError
         }
 
-        guard !names.contains(name) else {
-            throw RMDocError.duplicateName(name)
-        }
+        close()
     }
 
-    /// Writes `data` to the file and advances the offset.
-    private func append(_ data: Data) throws {
-        try handle.write(contentsOf: data)
-        offset += UInt64(data.count)
+    /// The open rmdoc-lib writer, or `archiveFinished` once it is closed.
+    private func open() throws -> OpaquePointer {
+        guard let writer else { throw RMDocError.archiveFinished }
+
+        return writer
     }
 
-    /// Throws `archiveTooLarge` when the body and directory would not fit 32-bit fields.
-    static func checkSize(body: UInt64, directory: UInt64) throws {
-        guard body <= UInt32.max, directory <= UInt32.max, body + directory + 22 <= UInt32.max else {
-            throw RMDocError.archiveTooLarge
-        }
+    /// Releases the rmdoc-lib writer; later calls throw `archiveFinished`.
+    private func close() {
+        rmd_writer_close(writer)
+        writer = nil
     }
 
-    /// Checks the limits for one entry, writes it through `write`, and records it for the directory.
-    /// A throw from `write` closes the writer and deletes the partial output. Internal rather than
-    /// private so a test can drive that path without a source that fails halfway.
-    func writeEntry(name: String, payloadSize: UInt64, _ write: () throws -> ZipWriter.Record) throws {
-        let nameSize = UInt64(name.utf8.count)
+    /// Throws the error for a failed add. When the failure came after the
+    /// entry started to go out, rmdoc-lib has finished the writer: it is
+    /// closed and the partial output deleted.
+    private func check(_ status: rmd_status, _ error: rmd_error, name: String) throws {
+        guard status != RMD_OK else { return }
 
-        guard records.count < Int(UInt16.max) else { throw RMDocError.archiveTooLarge }
-
-        try Self.checkSize(body: offset + 30 + nameSize + payloadSize, directory: directorySize + 46 + nameSize)
-
-        do {
-            let record = try write()
-            records.append(record)
-            directorySize += 46 + nameSize
-            names.insert(name)
-        } catch {
-            finished = true
-            try? handle.close()
+        if isPoisoned {
+            close()
             try? FileManager.default.removeItem(at: url)
-            throw error
+        }
+
+        throw CFailure(error, candidates: [name]).swiftError
+    }
+
+    /// Whether rmdoc-lib has finished the writer after a failure. It checks
+    /// for that before it looks at the name, so an add with an empty name
+    /// asks the question without writing anything.
+    private var isPoisoned: Bool {
+        guard let writer else { return false }
+
+        return "".withCString { empty in
+            rmd_writer_add(writer, rmd_file(name: rmd_str(bytes: empty, length: 0), data: rmd_bytes()), RMD_STORE, nil)
+                == RMD_ERR_ARCHIVE_FINISHED
+        }
+    }
+}
+
+extension RMDocWriter.Compression {
+    /// The method as rmdoc-lib's `rmd_compression`.
+    var rmd: rmd_compression {
+        switch self {
+        case .store: RMD_STORE
+        case .deflate: RMD_DEFLATE
+        }
+    }
+}
+
+extension RMDocWriter.Layout {
+    /// The layout as rmdoc-lib's `rmd_layout`.
+    var rmd: rmd_layout {
+        switch self {
+        case .device: RMD_DEVICE
+        case .package: RMD_PACKAGE
         }
     }
 }

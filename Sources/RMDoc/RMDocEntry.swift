@@ -40,5 +40,5 @@ public struct RMDocEntry: Sendable, Equatable, Hashable {
 
     /// The document the entry belongs to — the folder for a page file, the
     /// stem for a root file, as `RMDocFile.documentID` answers it.
-    public var documentID: String { NameRule.documentID(of: name) }
+    public var documentID: String { RMDoc.documentID(of: name) }
 }

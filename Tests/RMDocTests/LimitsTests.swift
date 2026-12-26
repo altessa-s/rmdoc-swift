@@ -43,18 +43,14 @@ struct LimitsTests {
         #expect(bomb.uncompressedSize == size)
         #expect(bomb.compressedSize * 200 < size)
 
-        var inflated = 0
         var handed = 0
         let error = RMDocReadError.compressionRatioExceeded(
             name: "\(documentID).pdf", compressedSize: bomb.compressedSize, uncompressedSize: size, limit: 200
         )
         #expect(throws: error) {
-            try ZipReader.forEachEntry(
-                in: Data(contentsOf: url), didInflate: { _ in inflated += 1 }, { _ in handed += 1 }
-            )
+            try RMDocArchive.forEachFile(unpacking: Data(contentsOf: url)) { _ in handed += 1 }
         }
-        // Refused up front: not even the harmless entry before it was read.
-        #expect(inflated == 0)
+        // Refused up front: not even the harmless entry before it was handed over.
         #expect(handed == 0)
         #expect(throws: error) { _ = try RMDocArchive(unpacking: url) }
 
@@ -162,19 +158,6 @@ struct LimitsTests {
         #expect(try RMDocArchive.entries(in: url, limits: tight).count == 3)
     }
 
-    /// Decompresses 16 MiB of zeros with a declared length of 100 and of one byte short, and
-    /// expects nil for both; the exact length returns the data.
-    @Test("Inflation stops at the promise: a stream with more to say is refused, not finished")
-    func inflationNeverRunsPastTheDeclaredLength() {
-        // Sixteen megabytes squeezed to a few kilobytes, declared as a
-        // hundred bytes: the decoder is handed room for a hundred and one,
-        // and the one is what refuses it.
-        let squeezed = Deflate.compress(Data(count: 16 << 20))
-        #expect(Deflate.decompress(squeezed, count: 100) == nil)
-        #expect(Deflate.decompress(squeezed, count: (16 << 20) - 1) == nil)
-        #expect(Deflate.decompress(squeezed, count: 16 << 20) == Data(count: 16 << 20))
-    }
-
     /// Pins every field of RMDocReadLimits.default, and the ratio and threshold of .format.
     @Test("The defaults are the format's ceilings on size, 200:1 past a megabyte")
     func defaultsAreDocumented() {
@@ -188,7 +171,7 @@ struct LimitsTests {
         #expect(limits.compressionRatioThreshold == 1 << 20)
         #expect(limits.maximumDirectorySize == .max)
         #expect(limits.maximumNameLength == 0xFFFF)
-        #expect(RMDocReadLimits.format.maximumCompressionRatio == Deflate.maximumRatio)
+        #expect(RMDocReadLimits.format.maximumCompressionRatio == 1032)
         #expect(RMDocReadLimits.format.compressionRatioThreshold == 0)
     }
 }

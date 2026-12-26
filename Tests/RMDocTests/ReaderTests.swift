@@ -210,11 +210,7 @@ struct ReaderTests {
         // the reader makes — including one raised before the ratio was ever
         // consulted — so it cannot tell a working bound from a widened one,
         // which is the single thing this test exists to hold.
-        #expect(
-            throws: RMDocError.malformedArchive(
-                "deflated entry claims more than deflate can produce: \(documentID).content"
-            )
-        ) {
+        #expect(throws: RMDocError.malformedArchive("impossible deflate ratio")) {
             _ = try RMDocArchive(unpacking: bytes)
         }
     }
@@ -236,11 +232,7 @@ struct ReaderTests {
             data[directory.lowerBound + field + 2] = 0
             data[directory.lowerBound + field + 3] = 0
         }
-        #expect(
-            throws: RMDocError.malformedArchive(
-                "entry data runs past the file: \(documentID).content"
-            )
-        ) {
+        #expect(throws: RMDocError.malformedArchive("payload outside body")) {
             _ = try RMDocArchive(unpacking: data)
         }
     }
