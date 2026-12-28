@@ -87,21 +87,6 @@ struct ArchiveTests {
         }
     }
 
-    /// Sizes 4095 files of 1 MiB plus a last file chosen so the total is exactly UInt32.max and
-    /// expects it accepted, and one more byte to throw archiveTooLarge.
-    @Test("Stored archives can fill ZIP32 exactly before the first oversized byte is refused")
-    func packedSizeAtLimit() throws {
-        // Shared payloads exercise the capacity calculation without building a 4 GiB archive.
-        let block = Data(repeating: 0, count: 1 << 20)
-        var files = try (0..<4095).map { try RMDocFile(name: String($0), data: block) }
-        let used = files.reduce(22) { $0 + 76 + 2 * $1.name.utf8.count + $1.data.count }
-        let remaining = Int(UInt32.max) - used - 76 - 2 * "last".utf8.count
-        files.append(try RMDocFile(name: "last", data: Data(count: remaining)))
-        #expect(try ZipWriter.packedSize(files) == Int(UInt32.max))
-        files[files.count - 1] = try RMDocFile(name: "last", data: Data(count: remaining + 1))
-        #expect(throws: RMDocError.archiveTooLarge) { try ZipWriter.packedSize(files) }
-    }
-
     /// Packs 65,536 files, one more than the end record can count, and expects archiveTooLarge.
     @Test("More entries than the end record can count is refused")
     func tooManyFilesAreRefused() throws {

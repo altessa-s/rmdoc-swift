@@ -27,15 +27,27 @@ let package = Package(
             publicHeadersPath: ".",
             cSettings: [.define("MINIZ_NO_STDIO"), .define("MINIZ_NO_ARCHIVE_APIS"), .define("MINIZ_NO_TIME")]
         ),
+        // rmdoc-lib, vendored by Scripts/update-clib.sh from a tagged revision.
+        // Its miniz is compiled through src/rmd_miniz.c, under private names.
+        .target(
+            name: "CRMDoc",
+            exclude: [
+                "LICENSE", "COPYRIGHT", "VERSION", "COMMIT", "THIRD-PARTY.md", "UNICODE-LICENSE.txt",
+                "vendor/miniz/miniz.c", "vendor/miniz/LICENSE.txt",
+            ]
+        ),
         .target(
             name: "RMDoc",
-            dependencies: [.target(name: "CMiniz", condition: .when(platforms: [.linux, .windows]))],
+            dependencies: ["CRMDoc"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
             name: "RMDocTests",
-            dependencies: ["RMDoc"],
+            // The tests deflate the archives they build by hand; off Apple
+            // platforms they use this miniz, which the library does not link.
+            dependencies: ["RMDoc", .target(name: "CMiniz", condition: .when(platforms: [.linux, .windows]))],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-    ]
+    ],
+    cLanguageStandard: .c2x
 )

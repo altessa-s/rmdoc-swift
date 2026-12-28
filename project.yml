@@ -1,7 +1,7 @@
 # The framework wrapper, and nothing else.
 #
 # `Package.swift` beside this file is the real project: sources, tests, and
-# what anyone developing the codec builds. This file exists for one reason —
+# what anyone developing the binding builds. This file exists for one reason —
 # SwiftPM cannot produce a `.framework`, and an `.xcframework` is what the
 # consumer asked for. So the same sources are compiled once more, here, as a
 # framework target, and `Scripts/build-xcframework.sh` wraps the result.
@@ -45,8 +45,15 @@ targets:
     supportedDestinations: [macOS, iOS]
     sources:
       - path: Sources/RMDoc
+      # rmdoc-lib, compiled into the framework rather than linked beside it.
+      # Its miniz is compiled through src/rmd_miniz.c, under private names.
+      - path: Sources/CRMDoc/src
+        includes: ["*.c"]
     settings:
       base:
+        GCC_C_LANGUAGE_STANDARD: c2x
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Sources/CRMDoc/include"
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Sources/CRMDoc/include"
         PRODUCT_NAME: RMDoc
         PRODUCT_MODULE_NAME: RMDoc
         # No bundle, no resources, nothing to load at runtime: the framework

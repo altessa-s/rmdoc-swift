@@ -2,6 +2,7 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
+internal import CRMDoc
 import Foundation
 
 /// One file of a document, named the way the device lays it out:
@@ -19,7 +20,13 @@ public struct RMDocFile: Sendable, Equatable {
 
     /// Creates a file, throwing when `name` is not a valid device name.
     public init(name: String, data: Data) throws {
-        try NameRule.device(name)
+        try withCString(name) { text in
+            var error = emptyError()
+
+            guard rmd_validate_name(text, RMD_DEVICE, &error) == RMD_OK else {
+                throw CFailure(error, candidates: [name]).swiftError
+            }
+        }
 
         // The store method carries a 32-bit length; see `RMDocError`.
         guard data.count <= 0xFFFF_FFFF else {
@@ -40,6 +47,12 @@ public struct RMDocFile: Sendable, Equatable {
     /// stem for a root file — `<uuid>.content` and `<uuid>/<page>.rm`
     /// answer the same identifier.
     public var documentID: String {
-        NameRule.documentID(of: name)
+        RMDoc.documentID(of: name)
     }
+}
+
+/// The document a file belongs to: the part of its name before the first
+/// `/` or `.`, as rmdoc-lib reads it.
+func documentID(of name: String) -> String {
+    withCString(name) { String(rmd_document_id($0)) }
 }

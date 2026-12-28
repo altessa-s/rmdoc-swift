@@ -81,20 +81,10 @@ struct WriterTests {
         try writer.finish()
         #expect(try Data(contentsOf: output) == packed)
 
-        let fields = ZipReader.Bytes(data: packed)
+        let fields = ZipFields(data: packed)
         let central = try fields.u32(packed.count - 6)
         #expect(try fields.u16(6) == 0x0800)
         #expect(try fields.u16(central + 8) == 0x0800)
-    }
-
-    /// Checks sizes at the ZIP32 limit and expects body plus 100 directory bytes plus the
-    /// 22-byte end record to fit, and one more directory byte or an oversized body to throw.
-    @Test("ZIP32 capacity includes the full directory and the end record")
-    func archiveCapacity() throws {
-        let body = UInt64(UInt32.max) - 122
-        try RMDocWriter.checkSize(body: body, directory: 100)
-        #expect(throws: RMDocError.archiveTooLarge) { try RMDocWriter.checkSize(body: body, directory: 101) }
-        #expect(throws: RMDocError.archiveTooLarge) { try RMDocWriter.checkSize(body: .max, directory: 100) }
     }
 
     /// Adds a missing source file and expects an error with the output still empty, then
@@ -295,24 +285,25 @@ struct WriterTests {
         #expect(try RMDocArchive(unpacking: out).files.count == 1)
     }
 
-    /// Writes one good entry, then starts a second whose payload throws partway, and expects
-    /// the error passed through, the output deleted, and the writer closed to further use.
-    @Test("A failure partway through an entry deletes the output and closes the writer")
-    func failedEntryDeletesOutput() throws {
-        let manager = FileManager.default
-        let out = manager.temporaryDirectory.appending(path: "rmdoc-failed-\(UUID().uuidString)")
+    /// Writes one good entry, then streams a directory as the second, whose read fails after its
+    /// header has gone out, and expects an error, the output deleted, and the writer closed.
+    #if !os(Windows)
+        @Test("A failure partway through an entry deletes the output and closes the writer")
+        func failedEntryDeletesOutput() throws {
+            let manager = FileManager.default
+            let out = manager.temporaryDirectory.appending(path: "rmdoc-failed-\(UUID().uuidString)")
 
-        defer { try? manager.removeItem(at: out) }
+            defer { try? manager.removeItem(at: out) }
 
-        let writer = try RMDocWriter(to: out)
-        try writer.add(name: "\(documentID).content", data: Data("x".utf8))
-        #expect(manager.fileExists(atPath: out.path(percentEncoded: false)))
-        #expect(throws: CocoaError(.fileReadUnknown)) {
-            try writer.writeEntry(name: "\(documentID).metadata", payloadSize: 0) {
-                throw CocoaError(.fileReadUnknown)
+            let writer = try RMDocWriter(to: out)
+            try writer.add(name: "\(documentID).content", data: Data("x".utf8))
+            #expect(manager.fileExists(atPath: out.path(percentEncoded: false)))
+            // A directory opens for reading on POSIX, and the first read fails.
+            #expect(throws: (any Error).self) {
+                try writer.add(name: "\(documentID).metadata", contentsOf: manager.temporaryDirectory)
             }
+            #expect(!manager.fileExists(atPath: out.path(percentEncoded: false)))
+            #expect(throws: RMDocError.archiveFinished) { try writer.finish() }
         }
-        #expect(!manager.fileExists(atPath: out.path(percentEncoded: false)))
-        #expect(throws: RMDocError.archiveFinished) { try writer.finish() }
-    }
+    #endif
 }

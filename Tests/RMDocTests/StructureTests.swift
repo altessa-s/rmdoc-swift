@@ -109,7 +109,7 @@ struct StructureTests {
     func localNameMismatchIsRefused() {
         var entries = honest()
         entries[0].localName = "\(documentID).metadata"
-        #expect(throws: RMDocError.malformedArchive("local header names another file: \(contentName)")) {
+        #expect(throws: RMDocError.malformedArchive("local and central names differ")) {
             _ = try RMDocArchive.entries(in: ZipBuilder(entries).build())
         }
     }
@@ -118,17 +118,17 @@ struct StructureTests {
     /// a time, and expects malformedArchive for a disagreement with the directory.
     @Test("A local header disagreeing on method, checksum or sizes is refused")
     func localFieldMismatchIsRefused() {
-        let lies: [(inout ZipBuilder.Entry) -> Void] = [
-            { $0.localMethod = 0 },
-            { $0.localCRC = $0.crc ^ 1 },
-            { $0.localCompressedSize = $0.compressedSize - 1 },
-            { $0.localUncompressedSize = $0.uncompressedSize + 1 },
+        let lies: [(lie: (inout ZipBuilder.Entry) -> Void, message: String)] = [
+            ({ $0.localMethod = 0 }, "local flags or compression disagree"),
+            ({ $0.localCRC = $0.crc ^ 1 }, "local sizes or checksum disagree"),
+            ({ $0.localCompressedSize = $0.compressedSize - 1 }, "local sizes or checksum disagree"),
+            ({ $0.localUncompressedSize = $0.uncompressedSize + 1 }, "local sizes or checksum disagree"),
         ]
 
-        for lie in lies {
+        for (lie, message) in lies {
             var entries = honest()
             lie(&entries[1])
-            #expect(throws: RMDocError.malformedArchive("local header disagrees with the directory: \(pdfName)")) {
+            #expect(throws: RMDocError.malformedArchive(message)) {
                 _ = try RMDocArchive.entries(in: ZipBuilder(entries).build())
             }
         }
@@ -160,7 +160,7 @@ struct StructureTests {
             // The descriptor lies about the size: refused.
             entry.trailer = trailer.dropLast(4) + Data([0, 0, 0, 0])
             entries[1] = entry
-            #expect(throws: RMDocError.malformedArchive("data descriptor disagrees with the directory: \(pdfName)")) {
+            #expect(throws: RMDocError.malformedArchive("data descriptor disagrees")) {
                 _ = try RMDocArchive.entries(in: ZipBuilder(entries).build())
             }
         }
@@ -208,7 +208,7 @@ struct StructureTests {
 
         // In the directory, the same padding is a field that does not fit.
         entries[0].centralExtra = timestamp + Data([0, 0])
-        #expect(throws: RMDocError.malformedArchive("extra field runs past its record")) {
+        #expect(throws: RMDocError.malformedArchive("invalid central extra field")) {
             _ = try RMDocArchive.entries(in: ZipBuilder(entries).build())
         }
     }
@@ -256,7 +256,7 @@ struct StructureTests {
         var hidden = inner
         hidden.writeLocal = false
         hidden.localOffset = UInt32(outer.localHeader.count)
-        #expect(throws: RMDocError.malformedArchive("entries overlap: \(pdfName)")) {
+        #expect(throws: RMDocError.malformedArchive("entries overlap")) {
             _ = try RMDocArchive.entries(in: ZipBuilder([outer, hidden]).build())
         }
     }
@@ -268,7 +268,7 @@ struct StructureTests {
         var builder = ZipBuilder(honest())
         builder.entryCount = 1
         builder.entriesOnDisk = 1
-        #expect(throws: RMDocError.malformedArchive("central directory holds more than the end record counts")) {
+        #expect(throws: RMDocError.malformedArchive("directory has uncounted bytes")) {
             _ = try RMDocArchive.entries(in: builder.build())
         }
     }
@@ -283,7 +283,7 @@ struct StructureTests {
         // Grow the last record's declared extra length past the directory.
         let record = zip.lastRange(of: Data([0x50, 0x4B, 0x01, 0x02]))?.lowerBound ?? 0
         zip[record + 30] = 0xFF
-        #expect(throws: RMDocError.malformedArchive("directory entry runs past the directory")) {
+        #expect(throws: RMDocError.malformedArchive("directory record exceeds directory")) {
             _ = try RMDocArchive.entries(in: zip)
         }
     }
@@ -297,7 +297,7 @@ struct StructureTests {
         entries[0].uncompressedSize += 10
         entries[1] = .stored("\(documentID).metadata", Data())
         entries = [entries[1], entries[0]]
-        #expect(throws: RMDocError.malformedArchive("entry data runs into the central directory: \(contentName)")) {
+        #expect(throws: RMDocError.malformedArchive("payload outside body")) {
             _ = try RMDocArchive.entries(in: ZipBuilder(entries).build())
         }
     }
@@ -308,7 +308,7 @@ struct StructureTests {
     func localHeaderPastTheFileIsRefused() {
         var entries = honest()
         entries[1].localOffset = 0xFFFF_FFF0
-        #expect(throws: RMDocError.malformedArchive("local header missing: \(pdfName)")) {
+        #expect(throws: RMDocError.malformedArchive("missing local header")) {
             _ = try RMDocArchive.entries(in: ZipBuilder(entries).build())
         }
     }

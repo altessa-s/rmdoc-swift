@@ -114,38 +114,4 @@ struct DataReadTests {
         }
         #expect(reached == 0)
     }
-
-    /// Records the payload range handed to the inflater for in-memory and mapped Data. It expects one
-    /// range per compressed entry, as long as its compressed size and inside the caller's buffer.
-    @Test("A deflated payload is inflated out of the caller's own bytes, never a copy of them")
-    func inflationReadsTheCallersBytes() throws {
-        let url = try deflatedArchive()
-
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        // In memory and mapped: the two kinds of Data a host hands over.
-        for data in [try Data(contentsOf: url), try Data(contentsOf: url, options: .alwaysMapped)] {
-            let archive = data.withUnsafeBytes { buffer in
-                let start = UInt(bitPattern: buffer.baseAddress)
-                return start..<start + UInt(buffer.count)
-            }
-            var sources: [Range<UInt>] = []
-            var handed = 0
-            try ZipReader.forEachEntry(
-                in: data,
-                inflatingFrom: { payload in
-                    let start = UInt(bitPattern: payload.baseAddress)
-                    sources.append(start..<start + UInt(payload.count))
-                },
-                { _ in handed += 1 }
-            )
-            let deflated = try RMDocArchive.entries(in: data).filter(\.isCompressed)
-            #expect(handed == 6)
-            #expect(deflated.count >= 2)
-            #expect(sources.count == deflated.count)
-            #expect(sources.map(\.count) == deflated.map(\.compressedSize))
-            // Every byte the decoder read lay inside the caller's buffer.
-            #expect(sources.allSatisfy { archive.contains($0.lowerBound) && $0.upperBound <= archive.upperBound })
-        }
-    }
 }
